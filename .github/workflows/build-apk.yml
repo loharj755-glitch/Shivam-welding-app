@@ -69,7 +69,15 @@ jobs:
 
       - name: Prepare signing keystore & config check
         shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
+          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            echo "Restoring app/google-services.json from GitHub Secret GOOGLE_SERVICES_JSON"
+            mkdir -p app
+            printf '%s\n' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          fi
+
           echo "=== Repository file check ==="
           for f in \
             app/google-services.json \
@@ -84,6 +92,11 @@ jobs:
           done
           echo "  Drawables: $(ls app/src/main/res/drawable 2>/dev/null | wc -l) files"
           echo "  Fonts: $(ls app/src/main/res/font 2>/dev/null | wc -l) files"
+
+          if [ ! -f app/google-services.json ]; then
+            echo "::warning::app/google-services.json is missing; add it to app/ or as GitHub Secret GOOGLE_SERVICES_JSON for Firebase login."
+            echo "> **Note:** \`app/google-services.json\` is missing in GitHub. Upload it to \`app/google-services.json\` (or save as Secret \`GOOGLE_SERVICES_JSON\`) so Google Sign-In works inside the installed APK." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
           if [ -f debug.keystore ] && [ -s debug.keystore ]; then
             echo "Using existing debug.keystore"
