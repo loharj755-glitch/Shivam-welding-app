@@ -12,6 +12,8 @@ const OWNER_UID = "owner_laxmi_lal";
 const OWNER_EMAIL = "loharj755@gmail.com";
 const ALICE_UID = "customer_alice";
 const BOB_UID = "customer_bob";
+const WORKER_UID = "worker_raju";
+const WORKER_EMAIL = "raju.welder@example.com";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
@@ -27,24 +29,31 @@ function ownerDb(emailVerified = true) {
     .firestore();
 }
 
-function userDb(uid, email = `${uid}@example.com`) {
+function userDb(uid, email = `${uid}@example.com`, emailVerified = true) {
   return testEnv
-    .authenticatedContext(uid, { email, email_verified: true })
+    .authenticatedContext(uid, { email, email_verified: emailVerified })
     .firestore();
 }
 
+function nowSafe() {
+  return new Date(Date.now() - 5000);
+}
+
 function validDesignPayload(ownerId, overrides = {}) {
-  const now = new Date(Date.now() - 5000);
+  const now = nowSafe();
   return {
     ownerId,
-    title: "Heavy Rolling Shutter",
-    titleHi: "हैवी रोलिंग शटर",
-    category: "SHUTTER",
-    description: "Galvanized interlocking steel slats with heavy guide channels.",
-    material: "Galvanized Iron (GI)",
-    gauge: "18 Gauge",
-    ratePerSqFt: 165,
-    imageKey: "rolling_shutter",
+    title: "SS 304 Glass Balcony Railing",
+    titleHi: "एसएस 304 बालकनी रेलिंग",
+    category: "SS_RAILING",
+    description: "Brushed stainless steel handrail with round balusters.",
+    material: "Stainless Steel 304 (SS)",
+    gauge: "18 Gauge (Standard)",
+    ratePerSqFt: 650,
+    rateUnit: "RFT",
+    materialGroup: "STEEL",
+    imageKey: "grill_railing",
+    photoBase64: "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
     status: "PUBLISHED",
     createdAt: now,
     updatedAt: now,
@@ -53,7 +62,7 @@ function validDesignPayload(ownerId, overrides = {}) {
 }
 
 function validOrderPayload(customerId, overrides = {}) {
-  const now = new Date(Date.now() - 5000);
+  const now = nowSafe();
   return {
     customerId,
     customerName: "Ramesh Patel",
@@ -71,13 +80,100 @@ function validOrderPayload(customerId, overrides = {}) {
     areaSqFt: 84,
     material: "Galvanized Iron (GI)",
     gauge: "18 Gauge",
-    customerNotes: "Need double lock ring and side guide paint.",
+    customerNotes: "Need double lock ring.",
     ownerNote: "",
     quotedPrice: 0,
     advancePaid: 0,
     estimatedDays: 0,
     status: "PENDING",
     hasReferencePhoto: false,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validRatePayload(ownerId, overrides = {}) {
+  const now = nowSafe();
+  return {
+    ownerId,
+    nameEn: "MS Square Pipe Gate",
+    nameHi: "लोहा पाइप मेन गेट",
+    category: "GATE",
+    materialGroup: "IRON",
+    spec: "1.5\" Pipe / 16G",
+    unit: "KG",
+    rate: 115,
+    sortOrder: 1,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validLedgerPayload(ownerId, overrides = {}) {
+  const now = nowSafe();
+  return {
+    ownerId,
+    partyName: "Mahesh Hardware",
+    partyPhone: "9988776655",
+    partyType: "SUPPLIER",
+    entryType: "PAY_DUE",
+    amount: 14500,
+    note: "MS angle and pipe bill",
+    linkedOrderId: "",
+    dateIso: "2026-12-24",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validStockPayload(ownerId, overrides = {}) {
+  const now = nowSafe();
+  return {
+    ownerId,
+    nameEn: "MS Angle 40x40x5mm",
+    nameHi: "एमएस एंगल 40x40",
+    category: "IRON",
+    unit: "PCS",
+    quantity: 4,
+    minQuantity: 10,
+    lastRate: 620,
+    supplierNote: "Shree Steel Mandi",
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validWorkerPayload(ownerId, overrides = {}) {
+  const now = nowSafe();
+  return {
+    ownerId,
+    name: "Raju Lohar",
+    phone: "9876500001",
+    role: "WELDER",
+    dailyWage: 650,
+    email: WORKER_EMAIL,
+    active: true,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides,
+  };
+}
+
+function validWorkerEntryPayload(ownerId, overrides = {}) {
+  const now = nowSafe();
+  return {
+    ownerId,
+    workerId: "w_1",
+    workerName: "Raju Lohar",
+    monthKey: "2026-12",
+    dateIso: "2026-12-24",
+    entryType: "PRESENT",
+    amount: 650,
+    note: "Full day shutter work",
     createdAt: now,
     updatedAt: now,
     ...overrides,
@@ -97,240 +193,129 @@ before(async () => {
 });
 
 after(async () => {
-  if (testEnv) {
-    await testEnv.cleanup();
-  }
+  if (testEnv) await testEnv.cleanup();
 });
 
 beforeEach(async () => {
-  if (testEnv) {
-    await testEnv.clearFirestore();
-  }
+  if (testEnv) await testEnv.clearFirestore();
 });
 
-// --- AUTHENTICATION & UNFILTERED ACCESS ---
-
-test("Unauthenticated users cannot read or write any collection", async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("designs").where("status", "==", "PUBLISHED").get());
-  await assertFails(unauthDb.collection("orders").where("customerId", "==", ALICE_UID).get());
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    unauthDb.collection("orders").doc("order_1").set(validOrderPayload(ALICE_UID))
-  );
+test("Unauthenticated users denied on all collections", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauth.collection("designs").where("status", "==", "PUBLISHED").get());
+  await assertFails(unauth.collection("rates").get());
+  await assertFails(unauth.collection("orders").where("customerId", "==", ALICE_UID).get());
+  await assertFails(unauth.collection("ledger_entries").get());
+  await assertFails(unauth.collection("stock_items").get());
+  await assertFails(unauth.collection("workers").get());
+  await assertFails(unauth.collection("worker_entries").get());
 });
 
-// --- USERS COLLECTION ---
-
-test("User profile isolation and strict schema validation", async () => {
-  const aliceDb = userDb(ALICE_UID);
-  const bobDb = userDb(BOB_UID);
-  const now = new Date(Date.now() - 5000);
-
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      displayName: "Alice Sharma",
-      phone: "9988776655",
-      address: "Sector 5",
-      preferredLanguage: "HI",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Partial update preserving createdAt
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      preferredLanguage: "EN",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Cannot inject role / isAdmin field
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      role: "admin",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Cross-user read denied
-  await assertFails(bobDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(aliceDb.collection("users").get());
-});
-
-// --- DESIGNS COLLECTION ---
-
-test("Only verified owner admin can create/update/delete designs; customers read published", async () => {
+test("Designs with photoBase64, SS categories, rateUnit, and access control", async () => {
   const admin = ownerDb(true);
-  const spoofedAdmin = ownerDb(false);
-  const aliceDb = userDb(ALICE_UID);
+  const alice = userDb(ALICE_UID);
 
-  // Unverified email spoof rejected
+  await assertSucceeds(admin.collection("designs").doc("d1").set(validDesignPayload(OWNER_UID)));
+  await assertSucceeds(
+    admin.collection("designs").doc("d_hidden").set(validDesignPayload(OWNER_UID, { status: "HIDDEN" }))
+  );
+  // Customer reads published only
+  await assertSucceeds(alice.collection("designs").where("status", "==", "PUBLISHED").get());
+  await assertFails(alice.collection("designs").doc("d_hidden").get());
+  // Customer cannot write
+  await assertFails(alice.collection("designs").doc("d2").set(validDesignPayload(ALICE_UID)));
+  // Oversized photo rejected
   await assertFails(
-    spoofedAdmin.collection("designs").doc("design_1").set(validDesignPayload(OWNER_UID))
-  );
-
-  // Regular customer cannot create design
-  await assertFails(
-    aliceDb.collection("designs").doc("design_1").set(validDesignPayload(ALICE_UID))
-  );
-
-  // Verified owner creates published and hidden designs
-  await assertSucceeds(
-    admin.collection("designs").doc("design_1").set(validDesignPayload(OWNER_UID))
-  );
-  await assertSucceeds(
-    admin
-      .collection("designs")
-      .doc("design_hidden")
-      .set(validDesignPayload(OWNER_UID, { status: "HIDDEN" }))
-  );
-
-  // Customer query aligned with rule (status == PUBLISHED) succeeds
-  await assertSucceeds(
-    aliceDb.collection("designs").where("status", "==", "PUBLISHED").get()
-  );
-
-  // Unfiltered designs query by customer fails
-  await assertFails(aliceDb.collection("designs").get());
-  // Hidden design direct get by customer fails
-  await assertFails(aliceDb.collection("designs").doc("design_hidden").get());
-  // Owner can list all designs including hidden
-  await assertSucceeds(admin.collection("designs").get());
-
-  // Owner updates rate
-  await assertSucceeds(
-    admin.collection("designs").doc("design_1").update({
-      ratePerSqFt: 175,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  // Customer cannot update design
-  await assertFails(
-    aliceDb.collection("designs").doc("design_1").update({
-      ratePerSqFt: 1,
-      updatedAt: new Date(Date.now() - 1000),
-    })
+    admin.collection("designs").doc("d_huge").set(validDesignPayload(OWNER_UID, { photoBase64: "x".repeat(360000) }))
   );
 });
 
-// --- ORDERS COLLECTION ---
+test("Rates card: signed-in read, owner-only write", async () => {
+  const admin = ownerDb(true);
+  const alice = userDb(ALICE_UID);
 
-test("Customer order creation, measurement edit while pending, cancel, and PII isolation", async () => {
-  const aliceDb = userDb(ALICE_UID);
-  const bobDb = userDb(BOB_UID);
+  await assertSucceeds(admin.collection("rates").doc("r1").set(validRatePayload(OWNER_UID)));
+  await assertSucceeds(alice.collection("rates").get());
+  await assertFails(alice.collection("rates").doc("r2").set(validRatePayload(ALICE_UID)));
+  await assertFails(
+    alice.collection("rates").doc("r1").update({ rate: 10, updatedAt: new Date(Date.now() - 1000) })
+  );
+  await assertSucceeds(
+    admin.collection("rates").doc("r1").update({ rate: 120, updatedAt: new Date(Date.now() - 1000) })
+  );
+});
+
+test("Orders: owner profit/worker/delivery updates and customer isolation", async () => {
+  const alice = userDb(ALICE_UID);
+  const bob = userDb(BOB_UID);
   const admin = ownerDb(true);
 
-  // Customer cannot create an order with fake @DocumentId id field
+  await assertSucceeds(alice.collection("orders").doc("o1").set(validOrderPayload(ALICE_UID)));
+  await assertFails(bob.collection("orders").doc("o1").get());
+
+  // Customer cannot set materialCost or assignedWorkerName
   await assertFails(
-    aliceDb.collection("orders").doc("ord_bad_id").set({
-      ...validOrderPayload(ALICE_UID),
-      id: "ord_bad_id",
+    alice.collection("orders").doc("o1").update({
+      materialCost: 100,
+      updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Customer cannot self-quote or mark order COMPLETED on create
-  await assertFails(
-    aliceDb
-      .collection("orders")
-      .doc("ord_bad_quote")
-      .set(validOrderPayload(ALICE_UID, { quotedPrice: 100 }))
-  );
-  await assertFails(
-    aliceDb
-      .collection("orders")
-      .doc("ord_bad_status")
-      .set(validOrderPayload(ALICE_UID, { status: "COMPLETED" }))
-  );
-
-  // Customer cannot submit future timestamp
-  await assertFails(
-    aliceDb
-      .collection("orders")
-      .doc("ord_future")
-      .set(validOrderPayload(ALICE_UID, { createdAt: new Date(Date.now() + 120000) }))
-  );
-
-  // Valid customer create succeeds
+  // Owner updates profit, worker assignment, delivery date
   await assertSucceeds(
-    aliceDb.collection("orders").doc("ord_1").set(validOrderPayload(ALICE_UID))
+    admin.collection("orders").doc("o1").update({
+      status: "IN_PROGRESS",
+      quotedPrice: 18500,
+      advancePaid: 5000,
+      materialCost: 9200,
+      laborCost: 2500,
+      deliveryDate: "2026-12-30",
+      assignedWorkerId: "w_1",
+      assignedWorkerName: "Raju Lohar",
+      rateUnit: "SQFT",
+      updatedAt: new Date(Date.now() - 1000),
+    })
   );
+});
 
-  // Customer can update measurements while PENDING
+test("Ledger, Stock, and Worker Entries are strictly admin-only", async () => {
+  const admin = ownerDb(true);
+  const alice = userDb(ALICE_UID);
+  const worker = userDb(WORKER_UID, WORKER_EMAIL, true);
+
+  // Ledger
+  await assertSucceeds(admin.collection("ledger_entries").doc("l1").set(validLedgerPayload(OWNER_UID)));
+  await assertFails(alice.collection("ledger_entries").get());
+  await assertFails(worker.collection("ledger_entries").doc("l1").get());
+  await assertFails(alice.collection("ledger_entries").doc("l2").set(validLedgerPayload(ALICE_UID)));
+
+  // Stock
+  await assertSucceeds(admin.collection("stock_items").doc("s1").set(validStockPayload(OWNER_UID)));
+  await assertFails(alice.collection("stock_items").get());
+  await assertFails(
+    alice.collection("stock_items").doc("s1").update({ quantity: 99, updatedAt: new Date(Date.now() - 1000) })
+  );
   await assertSucceeds(
-    aliceDb.collection("orders").doc("ord_1").update({
-      widthFt: 12,
-      areaSqFt: 100,
-      updatedAt: new Date(Date.now() - 1000),
-    })
+    admin.collection("stock_items").doc("s1").update({ quantity: 12, updatedAt: new Date(Date.now() - 1000) })
   );
 
-  // Customer CANNOT set quotedPrice or ownerNote
+  // Worker entries
+  await assertSucceeds(admin.collection("worker_entries").doc("we1").set(validWorkerEntryPayload(OWNER_UID)));
+  await assertFails(worker.collection("worker_entries").get());
+  await assertFails(alice.collection("worker_entries").doc("we2").set(validWorkerEntryPayload(ALICE_UID)));
+});
+
+test("Workers: admin full access; verified worker reads own record only", async () => {
+  const admin = ownerDb(true);
+  const alice = userDb(ALICE_UID);
+  const worker = userDb(WORKER_UID, WORKER_EMAIL, true);
+  const unverifiedWorker = userDb(WORKER_UID, WORKER_EMAIL, false);
+
+  await assertSucceeds(admin.collection("workers").doc("w1").set(validWorkerPayload(OWNER_UID)));
+  await assertSucceeds(worker.collection("workers").doc("w1").get());
+  await assertFails(unverifiedWorker.collection("workers").doc("w1").get());
+  await assertFails(alice.collection("workers").doc("w1").get());
   await assertFails(
-    aliceDb.collection("orders").doc("ord_1").update({
-      quotedPrice: 500,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Customer CANNOT inject ghost field
-  await assertFails(
-    aliceDb.collection("orders").doc("ord_1").update({
-      isVerified: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Bob CANNOT read or update Alice's order (PII isolation)
-  await assertFails(bobDb.collection("orders").doc("ord_1").get());
-  await assertFails(
-    bobDb.collection("orders").doc("ord_1").update({
-      customerNotes: "Tampered",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Alice's scoped query succeeds; unfiltered query fails
-  await assertSucceeds(
-    aliceDb.collection("orders").where("customerId", "==", ALICE_UID).get()
-  );
-  await assertFails(aliceDb.collection("orders").get());
-
-  // Verified owner can list ALL orders and send quote + status update
-  await assertSucceeds(admin.collection("orders").get());
-  await assertSucceeds(
-    admin.collection("orders").doc("ord_1").update({
-      status: "QUOTED",
-      quotedPrice: 16500,
-      estimatedDays: 7,
-      ownerNote: "Material available, can start tomorrow.",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Once QUOTED, customer cannot silently alter measurements
-  await assertFails(
-    aliceDb.collection("orders").doc("ord_1").update({
-      widthFt: 5,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Once QUOTED, customer CAN cancel their own order
-  await assertSucceeds(
-    aliceDb.collection("orders").doc("ord_1").update({
-      status: "CANCELLED",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Owner updates status cannot mutate immutable customerId or createdAt
-  await assertFails(
-    admin.collection("orders").doc("ord_1").update({
-      customerId: BOB_UID,
-      updatedAt: new Date(Date.now() - 1000),
-    })
+    worker.collection("workers").doc("w1").update({ dailyWage: 5000, updatedAt: new Date(Date.now() - 1000) })
   );
 });

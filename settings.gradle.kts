@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Shivam Welding"
+rootProject.name = "Shivam Owner"
 
 include(":app")

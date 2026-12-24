@@ -36,11 +36,22 @@ service cloud.firestore {
     }
 
     function isValidCategory(cat) {
-      return cat is string && cat in ['SHUTTER', 'GATE', 'GRILL', 'RAILING', 'SHED', 'DOOR', 'CUSTOM'];
+      return cat is string && cat in [
+        'SHUTTER', 'GATE', 'WINDOW', 'GRILL', 'RAILING',
+        'SS_RAILING', 'SS_GRILL', 'SHED', 'DOOR', 'CUSTOM'
+      ];
     }
 
     function isValidOrderStatus(st) {
       return st is string && st in ['PENDING', 'QUOTED', 'IN_PROGRESS', 'READY', 'COMPLETED', 'CANCELLED'];
+    }
+
+    function isValidRateUnit(u) {
+      return u is string && u in ['SQFT', 'RFT', 'KG', 'PCS'];
+    }
+
+    function isValidMaterialGroup(g) {
+      return g is string && g in ['IRON', 'STEEL'];
     }
 
     function isValidUserProfile(data) {
@@ -62,7 +73,10 @@ service cloud.firestore {
              data.material is string && data.material.size() >= 1 && data.material.size() <= 80 &&
              data.gauge is string && data.gauge.size() >= 1 && data.gauge.size() <= 60 &&
              data.ratePerSqFt is number && data.ratePerSqFt >= 0 && data.ratePerSqFt <= 100000 &&
+             (!('rateUnit' in data) || isValidRateUnit(data.rateUnit)) &&
+             (!('materialGroup' in data) || isValidMaterialGroup(data.materialGroup)) &&
              data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 60 &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 350000)) &&
              data.status is string && data.status in ['PUBLISHED', 'HIDDEN'] &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -90,8 +104,81 @@ service cloud.firestore {
              data.quotedPrice is number && data.quotedPrice >= 0 && data.quotedPrice <= 50000000 &&
              data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 50000000 &&
              data.estimatedDays is number && data.estimatedDays >= 0 && data.estimatedDays <= 365 &&
+             (!('materialCost' in data) || (data.materialCost is number && data.materialCost >= 0 && data.materialCost <= 50000000)) &&
+             (!('laborCost' in data) || (data.laborCost is number && data.laborCost >= 0 && data.laborCost <= 50000000)) &&
+             (!('deliveryDate' in data) || (data.deliveryDate is string && data.deliveryDate.size() <= 20)) &&
+             (!('assignedWorkerId' in data) || (data.assignedWorkerId is string && data.assignedWorkerId.size() <= 128)) &&
+             (!('assignedWorkerName' in data) || (data.assignedWorkerName is string && data.assignedWorkerName.size() <= 100)) &&
+             (!('rateUnit' in data) || isValidRateUnit(data.rateUnit)) &&
              isValidOrderStatus(data.status) &&
              data.hasReferencePhoto is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRateItem(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120 &&
+             data.nameHi is string && data.nameHi.size() >= 1 && data.nameHi.size() <= 120 &&
+             isValidCategory(data.category) &&
+             isValidMaterialGroup(data.materialGroup) &&
+             data.spec is string && data.spec.size() <= 80 &&
+             isValidRateUnit(data.unit) &&
+             data.rate is number && data.rate >= 0 && data.rate <= 500000 &&
+             data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 1000 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.partyName is string && data.partyName.size() >= 1 && data.partyName.size() <= 120 &&
+             data.partyPhone is string && data.partyPhone.size() <= 20 &&
+             data.partyType is string && data.partyType in ['CUSTOMER', 'SUPPLIER', 'EXPENSE'] &&
+             data.entryType is string && data.entryType in ['RECEIVE_DUE', 'RECEIVED', 'PAY_DUE', 'PAID'] &&
+             data.amount is number && data.amount > 0 && data.amount <= 50000000 &&
+             data.note is string && data.note.size() <= 500 &&
+             data.linkedOrderId is string && data.linkedOrderId.size() <= 128 &&
+             data.dateIso is string && data.dateIso.size() >= 8 && data.dateIso.size() <= 20 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidStockItem(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 120 &&
+             data.nameHi is string && data.nameHi.size() >= 1 && data.nameHi.size() <= 120 &&
+             data.category is string && data.category in ['IRON', 'STEEL', 'SHUTTER_PARTS', 'CONSUMABLE', 'PAINT'] &&
+             data.unit is string && data.unit in ['KG', 'PCS', 'FT', 'BOX', 'LTR', 'BUNDLE'] &&
+             data.quantity is number && data.quantity >= 0 && data.quantity <= 1000000 &&
+             data.minQuantity is number && data.minQuantity >= 0 && data.minQuantity <= 1000000 &&
+             data.lastRate is number && data.lastRate >= 0 && data.lastRate <= 1000000 &&
+             data.supplierNote is string && data.supplierNote.size() <= 200 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorker(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.phone is string && data.phone.size() <= 20 &&
+             data.role is string && data.role in ['WELDER', 'FITTER', 'HELPER', 'MASTER'] &&
+             data.dailyWage is number && data.dailyWage >= 0 && data.dailyWage <= 100000 &&
+             (!('email' in data) || (data.email is string && data.email.size() <= 120)) &&
+             data.active is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWorkerEntry(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.workerId is string && data.workerId.size() >= 1 && data.workerId.size() <= 128 &&
+             data.workerName is string && data.workerName.size() >= 1 && data.workerName.size() <= 100 &&
+             data.monthKey is string && data.monthKey.size() == 7 &&
+             data.dateIso is string && data.dateIso.size() >= 8 && data.dateIso.size() <= 20 &&
+             data.entryType is string && data.entryType in ['PRESENT', 'HALF_DAY', 'ABSENT', 'ADVANCE', 'PAYMENT'] &&
+             data.amount is number && data.amount >= 0 && data.amount <= 5000000 &&
+             data.note is string && data.note.size() <= 300 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -126,7 +213,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
     }
 
-    // --- /designs/{designId} (Shop catalog: no PII, owner writes, customers list published) ---
+    // --- /designs/{designId} (Shared with Shivam Customer: owner writes, signed-in reads published) ---
     match /designs/{designId} {
       allow get: if isSignedIn() && isValidId(designId) && (existing().status == 'PUBLISHED' || isAdmin());
       allow list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || isAdmin());
@@ -135,7 +222,7 @@ service cloud.firestore {
                        isValidId(designId) &&
                        incoming().ownerId == request.auth.uid &&
                        incoming().keys().hasAll(['ownerId', 'title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'imageKey', 'status', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'imageKey', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'rateUnit', 'materialGroup', 'imageKey', 'photoBase64', 'status', 'createdAt', 'updatedAt']) &&
                        isValidDesignItem(incoming());
 
       allow update: if isAdmin() &&
@@ -143,9 +230,30 @@ service cloud.firestore {
                        isValidDesignItem(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'imageKey', 'status', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'rateUnit', 'materialGroup', 'imageKey', 'photoBase64', 'status', 'updatedAt']);
 
       allow delete: if isAdmin() && isValidId(designId);
+    }
+
+    // --- /rates/{rateId} (Shared with Shivam Customer: signed-in reads live rates, owner writes) ---
+    match /rates/{rateId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(rateId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'nameEn', 'nameHi', 'category', 'materialGroup', 'spec', 'unit', 'rate', 'sortOrder', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'nameEn', 'nameHi', 'category', 'materialGroup', 'spec', 'unit', 'rate', 'sortOrder', 'createdAt', 'updatedAt']) &&
+                       isValidRateItem(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(rateId) &&
+                       isValidRateItem(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameHi', 'category', 'materialGroup', 'spec', 'unit', 'rate', 'sortOrder', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(rateId);
     }
 
     // --- /orders/{orderId} (PII isolated to owning customer or shop owner) ---
@@ -157,7 +265,7 @@ service cloud.firestore {
                        isValidId(orderId) &&
                        isValidWeldingOrder(incoming()) &&
                        incoming().keys().hasAll(['customerId', 'customerName', 'customerPhone', 'address', 'category', 'designTitle', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'ownerNote', 'quotedPrice', 'advancePaid', 'estimatedDays', 'status', 'hasReferencePhoto', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['customerId', 'customerName', 'customerPhone', 'address', 'category', 'designId', 'designTitle', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'ownerNote', 'quotedPrice', 'advancePaid', 'estimatedDays', 'status', 'hasReferencePhoto', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['customerId', 'customerName', 'customerPhone', 'address', 'category', 'designId', 'designTitle', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'ownerNote', 'quotedPrice', 'advancePaid', 'estimatedDays', 'materialCost', 'laborCost', 'deliveryDate', 'assignedWorkerId', 'assignedWorkerName', 'rateUnit', 'status', 'hasReferencePhoto', 'createdAt', 'updatedAt']) &&
                        (
                          (incoming().customerId == request.auth.uid && incoming().status == 'PENDING' && incoming().quotedPrice == 0 && incoming().advancePaid == 0 && incoming().ownerNote == '') ||
                          isAdmin()
@@ -169,15 +277,12 @@ service cloud.firestore {
                        incoming().customerId == existing().customerId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         // Tier 1: Shop Owner / Admin can manage status, quote, advance, measurements, notes
                          (isAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'quotedPrice', 'advancePaid', 'estimatedDays', 'ownerNote', 'designTitle', 'designId', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'address', 'customerPhone', 'customerName', 'category', 'hasReferencePhoto', 'updatedAt'])) ||
-                         // Tier 2a: Customer can edit measurements/details ONLY while order is PENDING
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'quotedPrice', 'advancePaid', 'estimatedDays', 'ownerNote', 'designTitle', 'designId', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'address', 'customerPhone', 'customerName', 'category', 'hasReferencePhoto', 'materialCost', 'laborCost', 'deliveryDate', 'assignedWorkerId', 'assignedWorkerName', 'rateUnit', 'updatedAt'])) ||
                          (existing().customerId == request.auth.uid &&
                           existing().status == 'PENDING' &&
                           incoming().status == 'PENDING' &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'customerPhone', 'address', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'hasReferencePhoto', 'updatedAt'])) ||
-                         // Tier 2b: Customer can cancel their own PENDING or QUOTED order
                          (existing().customerId == request.auth.uid &&
                           existing().status in ['PENDING', 'QUOTED'] &&
                           incoming().status == 'CANCELLED' &&
@@ -187,6 +292,90 @@ service cloud.firestore {
       allow delete: if isSignedIn() &&
                        isValidId(orderId) &&
                        (isAdmin() || (existing().customerId == request.auth.uid && existing().status == 'PENDING'));
+    }
+
+    // --- /ledger_entries/{entryId} (Owner-only Khata-bahi) ---
+    match /ledger_entries/{entryId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(entryId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'partyName', 'partyPhone', 'partyType', 'entryType', 'amount', 'note', 'linkedOrderId', 'dateIso', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'partyName', 'partyPhone', 'partyType', 'entryType', 'amount', 'note', 'linkedOrderId', 'dateIso', 'createdAt', 'updatedAt']) &&
+                       isValidLedgerEntry(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(entryId) &&
+                       isValidLedgerEntry(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['partyName', 'partyPhone', 'partyType', 'entryType', 'amount', 'note', 'linkedOrderId', 'dateIso', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(entryId);
+    }
+
+    // --- /stock_items/{itemId} (Owner-only Inventory) ---
+    match /stock_items/{itemId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(itemId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'nameEn', 'nameHi', 'category', 'unit', 'quantity', 'minQuantity', 'lastRate', 'supplierNote', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'nameEn', 'nameHi', 'category', 'unit', 'quantity', 'minQuantity', 'lastRate', 'supplierNote', 'createdAt', 'updatedAt']) &&
+                       isValidStockItem(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(itemId) &&
+                       isValidStockItem(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['nameEn', 'nameHi', 'category', 'unit', 'quantity', 'minQuantity', 'lastRate', 'supplierNote', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // --- /workers/{workerId} (Owner read/write; future Worker app reads own record by verified email) ---
+    match /workers/{workerId} {
+      allow get, list: if isAdmin() || (isSignedIn() && request.auth.token.email_verified == true && resource.data.email == request.auth.token.email);
+
+      allow create: if isAdmin() &&
+                       isValidId(workerId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'phone', 'role', 'dailyWage', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'phone', 'role', 'dailyWage', 'email', 'active', 'createdAt', 'updatedAt']) &&
+                       isValidWorker(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(workerId) &&
+                       isValidWorker(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'role', 'dailyWage', 'email', 'active', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(workerId);
+    }
+
+    // --- /worker_entries/{entryId} (Owner read/write: Attendance, Kharchi, Salary) ---
+    match /worker_entries/{entryId} {
+      allow get, list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(entryId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'workerId', 'workerName', 'monthKey', 'dateIso', 'entryType', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'workerId', 'workerName', 'monthKey', 'dateIso', 'entryType', 'amount', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidWorkerEntry(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(entryId) &&
+                       isValidWorkerEntry(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['workerName', 'monthKey', 'dateIso', 'entryType', 'amount', 'note', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(entryId);
     }
   }
 }

@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -58,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -71,12 +73,15 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import kotlinx.coroutines.delay
 import com.example.R
 import com.example.data.AppLanguage
 import com.example.data.OrderStatus
+import com.example.data.PhotoCompressor
 import com.example.data.ShopInfo
+import com.example.data.ShopRateItem
+import com.example.data.StockItem
 import com.example.data.WeldingOrder
+import com.example.data.WorkerProfile
 import com.example.ui.theme.ForgeAmber
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StatusCancelledBg
@@ -93,6 +98,7 @@ import com.example.ui.theme.StatusReadyBg
 import com.example.ui.theme.StatusReadyFg
 import com.example.ui.theme.SteelSlate
 import com.example.ui.theme.WhatsAppGreen
+import kotlinx.coroutines.delay
 import java.net.URLEncoder
 import java.text.NumberFormat
 import java.util.Locale
@@ -126,7 +132,11 @@ object ShopIntents {
         val digits = phone.filter { it.isDigit() }
         val waNumber = if (digits.length == 10) "91$digits" else digits
         val encoded = URLEncoder.encode(message, "UTF-8")
-        val uri = Uri.parse("https://wa.me/$waNumber?text=$encoded")
+        val uri = if (waNumber.isNotBlank()) {
+            Uri.parse("https://wa.me/$waNumber?text=$encoded")
+        } else {
+            Uri.parse("https://wa.me/?text=$encoded")
+        }
         val intent = Intent(Intent.ACTION_VIEW, uri)
         try {
             context.startActivity(intent)
@@ -158,6 +168,8 @@ object ShopIntents {
                 appendLine("मटेरियल: ${order.material} | ${order.gauge}")
                 if (order.quotedPrice > 0) appendLine("तय रेट: ${formatInr(order.quotedPrice)}")
                 if (order.advancePaid > 0) appendLine("एडवांस: ${formatInr(order.advancePaid)} | बाकी: ${formatInr(order.balanceDue)}")
+                if (order.deliveryDate.isNotBlank()) appendLine("डिलीवरी तारीख: ${order.deliveryDate}")
+                if (order.assignedWorkerName.isNotBlank()) appendLine("कारीगर: ${order.assignedWorkerName}")
                 appendLine("स्थिति: ${order.statusEnum.labelHi}")
                 if (order.ownerNote.isNotBlank()) appendLine("नोट: ${order.ownerNote}")
                 appendLine("नाम: ${order.customerName} (${order.customerPhone})")
@@ -172,6 +184,8 @@ object ShopIntents {
                 appendLine("Material: ${order.material} | ${order.gauge}")
                 if (order.quotedPrice > 0) appendLine("Quote: ${formatInr(order.quotedPrice)}")
                 if (order.advancePaid > 0) appendLine("Advance: ${formatInr(order.advancePaid)} | Balance: ${formatInr(order.balanceDue)}")
+                if (order.deliveryDate.isNotBlank()) appendLine("Delivery: ${order.deliveryDate}")
+                if (order.assignedWorkerName.isNotBlank()) appendLine("Assigned: ${order.assignedWorkerName}")
                 appendLine("Status: ${order.statusEnum.labelEn}")
                 if (order.ownerNote.isNotBlank()) appendLine("Shop Note: ${order.ownerNote}")
                 appendLine("Customer: ${order.customerName} (${order.customerPhone})")
@@ -179,6 +193,89 @@ object ShopIntents {
                 if (order.customerNotes.isNotBlank()) appendLine("Notes: ${order.customerNotes}")
             }
         }
+    }
+
+    fun buildRateCardWhatsAppMessage(rates: List<ShopRateItem>, lang: AppLanguage): String = buildString {
+        appendLine("*${if (lang == AppLanguage.HI) ShopInfo.SHOP_NAME_HI else ShopInfo.SHOP_NAME_EN} - लाइव रेट लिस्ट*")
+        appendLine("${if (lang == AppLanguage.HI) "ओनर" else "Owner"}: ${ShopInfo.OWNER_NAME_HI} (${ShopInfo.OWNER_PHONE})")
+        appendLine("----------------------")
+        rates.forEach { r ->
+            appendLine("• ${r.displayName(lang)}: ${formatInr(r.rate)}/${r.unitEnum.shortLabel}${if (r.spec.isNotBlank()) " (${r.spec})" else ""}")
+        }
+        appendLine("----------------------")
+        appendLine(if (lang == AppLanguage.HI) "* अंतिम रेट नाप और गेज के अनुसार तय होगा।" else "* Final quote depends on exact site size & gauge.")
+    }
+
+    fun buildMandiListWhatsAppMessage(lowItems: List<StockItem>, lang: AppLanguage): String = buildString {
+        appendLine("*${ShopInfo.SHOP_NAME_HI} - मंडी ऑर्डर लिस्ट*")
+        lowItems.forEachIndexed { idx, s ->
+            val need = (s.minQuantity * 2 - s.quantity).coerceAtLeast(1L)
+            appendLine("${idx + 1}. ${s.displayName(lang)} — अभी: ${s.quantity} ${s.unitEnum.label(lang)} (लगभग $need मंगाना)")
+        }
+        appendLine("संपर्क: ${ShopInfo.OWNER_PHONE}")
+    }
+
+    fun buildLedgerReminderMessage(
+        partyName: String,
+        balance: Long,
+        isReceivable: Boolean,
+        lang: AppLanguage,
+    ): String = if (isReceivable) {
+        if (lang == AppLanguage.HI) {
+            "नमस्ते $partyName जी,\n${ShopInfo.SHOP_NAME_HI} के खाते अनुसार आपका *${formatInr(balance)}* बाकी है। कृपया सुविधा अनुसार भुगतान कर दें।\nधन्यवाद — ${ShopInfo.OWNER_NAME_HI} (${ShopInfo.OWNER_PHONE})"
+        } else {
+            "Hello $partyName,\nAs per ${ShopInfo.SHOP_NAME_EN} ledger, your pending balance is *${formatInr(balance)}*. Please clear it at your convenience.\nThanks — ${ShopInfo.OWNER_NAME_EN} (${ShopInfo.OWNER_PHONE})"
+        }
+    } else {
+        "नमस्ते $partyName जी, ${ShopInfo.SHOP_NAME_HI} खाता अपडेट: देय राशि *${formatInr(balance)}* (${ShopInfo.OWNER_PHONE})"
+    }
+
+    fun buildWorkerSalarySlip(
+        worker: WorkerProfile,
+        monthLabel: String,
+        presentDays: Int,
+        halfDays: Int,
+        earned: Long,
+        advances: Long,
+        paid: Long,
+        balance: Long,
+    ): String = buildString {
+        appendLine("*${ShopInfo.SHOP_NAME_HI} - कारीगर हिसाब ($monthLabel)*")
+        appendLine("नाम: ${worker.name} (${worker.roleEnum.labelHi})")
+        appendLine("दिहाड़ी: ${formatInr(worker.dailyWage)}/दिन")
+        appendLine("हाज़िरी: $presentDays पूरे दिन, $halfDays आधे दिन")
+        appendLine("कुल कमाई: ${formatInr(earned)}")
+        appendLine("खर्ची/एडवांस: ${formatInr(advances)}")
+        appendLine("सैलरी दी: ${formatInr(paid)}")
+        appendLine("*बाकी हिसाब: ${formatInr(balance)}*")
+    }
+}
+
+@Composable
+fun DesignPhoto(
+    photoBase64: String,
+    imageKey: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+) {
+    val decodedBitmap = remember(photoBase64) {
+        if (photoBase64.isNotBlank()) PhotoCompressor.decodeDataUrl(photoBase64) else null
+    }
+    if (decodedBitmap != null) {
+        Image(
+            bitmap = decodedBitmap.asImageBitmap(),
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+        )
+    } else {
+        WeldingImage(
+            drawableRes = drawableForImageKey(imageKey),
+            contentDescription = contentDescription,
+            modifier = modifier,
+            contentScale = contentScale,
+        )
     }
 }
 
@@ -274,9 +371,7 @@ fun OrderProgressStepper(status: OrderStatus, lang: AppLanguage, modifier: Modif
                         modifier = Modifier
                             .size(16.dp)
                             .clip(CircleShape)
-                            .background(
-                                if (reached) ForgeAmber else MaterialTheme.colorScheme.surfaceVariant
-                            )
+                            .background(if (reached) ForgeAmber else MaterialTheme.colorScheme.surfaceVariant)
                             .border(
                                 width = 2.dp,
                                 color = if (reached) ForgeAmber else MaterialTheme.colorScheme.outline,
@@ -427,7 +522,6 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        // Wait for the initial window frame to commit before starting Credential Manager IPC
         withFrameNanos { }
         delay(1200L)
         attemptAutoSignIn(
@@ -527,7 +621,20 @@ fun AuthScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+                Surface(
+                    color = ForgeAmber,
+                    shape = RoundedCornerShape(50),
+                ) {
+                    Text(
+                        text = strings.ownerAppTitle,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                }
+                Spacer(modifier = Modifier.height(10.dp))
                 Text(
                     text = strings.shopName,
                     style = MaterialTheme.typography.displaySmall,
@@ -605,11 +712,7 @@ fun AuthScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Text(strings.signingIn, style = MaterialTheme.typography.titleMedium)
                     } else {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
                             text = strings.signInWithGoogle,
@@ -666,7 +769,7 @@ fun AuthScreen(
                             ShopIntents.openWhatsApp(
                                 context,
                                 ShopInfo.OWNER_PHONE_WA,
-                                "नमस्ते ${ShopInfo.OWNER_NAME_HI}, मुझे वेल्डिंग काम के बारे में पूछना है।",
+                                "नमस्ते ${ShopInfo.OWNER_NAME_HI}, मुझे शिवम वेल्डिंग वर्क्स से काम के बारे में पूछना है।",
                             )
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = WhatsAppGreen),

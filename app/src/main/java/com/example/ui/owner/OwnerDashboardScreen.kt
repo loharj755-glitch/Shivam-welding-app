@@ -68,6 +68,7 @@ import com.example.data.MATERIAL_OPTIONS
 import com.example.data.OrderStatus
 import com.example.data.WeldingCategory
 import com.example.data.WeldingOrder
+import com.example.data.WorkerProfile
 import com.example.data.calculateAreaSqFt
 import com.example.ui.AppStrings
 import com.example.ui.OwnerOrderFilter
@@ -88,6 +89,7 @@ import com.example.ui.theme.WhatsAppGreen
 @Composable
 fun OwnerDashboardScreen(
     ordersState: UiState<List<WeldingOrder>>,
+    workers: List<WorkerProfile>,
     filter: OwnerOrderFilter,
     language: AppLanguage,
     isSubmitting: Boolean,
@@ -99,6 +101,11 @@ fun OwnerDashboardScreen(
         advancePaid: Long,
         estimatedDays: Long,
         ownerNote: String,
+        materialCost: Long,
+        laborCost: Long,
+        deliveryDate: String,
+        assignedWorkerId: String,
+        assignedWorkerName: String,
         onDone: () -> Unit,
     ) -> Unit,
     onCreateWalkInOrder: (
@@ -119,6 +126,11 @@ fun OwnerDashboardScreen(
         advancePaid: Long,
         estimatedDays: Long,
         status: OrderStatus,
+        materialCost: Long,
+        laborCost: Long,
+        deliveryDate: String,
+        assignedWorkerId: String,
+        assignedWorkerName: String,
         onDone: () -> Unit,
     ) -> Unit,
     onDeleteOrder: (String, () -> Unit) -> Unit,
@@ -382,12 +394,13 @@ fun OwnerDashboardScreen(
     managingOrder?.let { order ->
         ManageOrderSheet(
             order = order,
+            workers = workers,
             language = language,
             strings = strings,
             isSubmitting = isSubmitting,
             onDismiss = { managingOrder = null },
-            onSave = { status, quote, advance, days, note ->
-                onUpdateOrder(order.id, status, quote, advance, days, note) {
+            onSave = { status, quote, advance, days, note, matCost, labCost, delDate, wId, wName ->
+                onUpdateOrder(order.id, status, quote, advance, days, note, matCost, labCost, delDate, wId, wName) {
                     managingOrder = null
                 }
             },
@@ -401,13 +414,15 @@ fun OwnerDashboardScreen(
 
     if (showWalkInSheet) {
         WalkInOrderSheet(
+            workers = workers,
             language = language,
             strings = strings,
             isSubmitting = isSubmitting,
             onDismiss = { showWalkInSheet = false },
-            onCreate = { name, phone, addr, cat, title, wFt, wIn, hFt, hIn, qty, mat, gauge, note, quote, adv, days, status ->
+            onCreate = { name, phone, addr, cat, title, wFt, wIn, hFt, hIn, qty, mat, gauge, note, quote, adv, days, status, matCost, labCost, delDate, wId, wName ->
                 onCreateWalkInOrder(
-                    name, phone, addr, cat, title, wFt, wIn, hFt, hIn, qty, mat, gauge, note, quote, adv, days, status
+                    name, phone, addr, cat, title, wFt, wIn, hFt, hIn, qty, mat, gauge, note,
+                    quote, adv, days, status, matCost, labCost, delDate, wId, wName,
                 ) {
                     showWalkInSheet = false
                 }
@@ -560,6 +575,36 @@ private fun OwnerOrderCard(
                 )
             }
 
+            if (order.assignedWorkerName.isNotBlank() || order.deliveryDate.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (order.assignedWorkerName.isNotBlank()) {
+                        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                text = "👷 ${order.assignedWorkerName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (order.deliveryDate.isNotBlank()) {
+                        Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = RoundedCornerShape(8.dp)) {
+                            Text(
+                                text = "📅 ${order.deliveryDate}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+
             if (order.quotedPrice > 0) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -577,6 +622,15 @@ private fun OwnerOrderCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = if (order.balanceDue == 0L) StatusDoneFg else ForgeAmber,
                         fontWeight = FontWeight.Bold,
+                    )
+                }
+                if (order.totalCost > 0L) {
+                    Text(
+                        text = "${strings.estimatedProfitLabel}: ${formatInr(order.estimatedProfit)}",
+                        fontFamily = JetBrainsMonoFontFamily,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (order.estimatedProfit >= 0L) StatusDoneFg else MaterialTheme.colorScheme.error,
                     )
                 }
             }
@@ -640,11 +694,12 @@ private fun OwnerOrderCard(
 @Composable
 private fun ManageOrderSheet(
     order: WeldingOrder,
+    workers: List<WorkerProfile>,
     language: AppLanguage,
     strings: AppStrings,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSave: (OrderStatus, Long, Long, Long, String) -> Unit,
+    onSave: (OrderStatus, Long, Long, Long, String, Long, Long, String, String, String) -> Unit,
     onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -653,8 +708,15 @@ private fun ManageOrderSheet(
     var quote by remember { mutableStateOf(order.quotedPrice.takeIf { it > 0 }?.toString() ?: "") }
     var advance by remember { mutableStateOf(order.advancePaid.takeIf { it > 0 }?.toString() ?: "") }
     var days by remember { mutableStateOf(order.estimatedDays.takeIf { it > 0 }?.toString() ?: "") }
+    var materialCost by remember { mutableStateOf(order.materialCost.takeIf { it > 0 }?.toString() ?: "") }
+    var laborCost by remember { mutableStateOf(order.laborCost.takeIf { it > 0 }?.toString() ?: "") }
+    var deliveryDate by remember { mutableStateOf(order.deliveryDate) }
+    var selectedWorkerId by remember { mutableStateOf(order.assignedWorkerId) }
+    var selectedWorkerName by remember { mutableStateOf(order.assignedWorkerName) }
     var ownerNote by remember { mutableStateOf(order.ownerNote) }
     var confirmDelete by remember { mutableStateOf(false) }
+
+    val estProfit = (quote.toLongOrNull() ?: 0L) - (materialCost.toLongOrNull() ?: 0L) - (laborCost.toLongOrNull() ?: 0L)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -713,14 +775,82 @@ private fun ManageOrderSheet(
                 )
             }
 
-            OutlinedTextField(
-                value = days,
-                onValueChange = { days = it.filter(Char::isDigit).take(3) },
-                label = { Text(strings.estimatedDaysLabel) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = materialCost,
+                    onValueChange = { materialCost = it.filter(Char::isDigit).take(8) },
+                    label = { Text(strings.materialCostLabel) },
+                    prefix = { Text("₹") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = laborCost,
+                    onValueChange = { laborCost = it.filter(Char::isDigit).take(8) },
+                    label = { Text(strings.laborCostLabel) },
+                    prefix = { Text("₹") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            if ((quote.toLongOrNull() ?: 0L) > 0L && ((materialCost.toLongOrNull() ?: 0L) > 0L || (laborCost.toLongOrNull() ?: 0L) > 0L)) {
+                Text(
+                    text = "${strings.estimatedProfitLabel}: ${formatInr(estProfit)}",
+                    fontFamily = JetBrainsMonoFontFamily,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (estProfit >= 0L) StatusDoneFg else MaterialTheme.colorScheme.error,
+                )
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = deliveryDate,
+                    onValueChange = { deliveryDate = it.take(20) },
+                    label = { Text(strings.deliveryDateLabel) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1.4f),
+                )
+                OutlinedTextField(
+                    value = days,
+                    onValueChange = { days = it.filter(Char::isDigit).take(3) },
+                    label = { Text(strings.estimatedDaysLabel) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(0.8f),
+                )
+            }
+
+            if (workers.isNotEmpty()) {
+                Text(strings.assignWorkerLabel, style = MaterialTheme.typography.titleSmall)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedWorkerId.isBlank(),
+                            onClick = {
+                                selectedWorkerId = ""
+                                selectedWorkerName = ""
+                            },
+                            label = { Text(if (language == AppLanguage.HI) "कोई नहीं" else "None") },
+                            modifier = Modifier.height(48.dp),
+                        )
+                    }
+                    items(workers, key = { it.id }) { w ->
+                        FilterChip(
+                            selected = selectedWorkerId == w.id,
+                            onClick = {
+                                selectedWorkerId = w.id
+                                selectedWorkerName = w.name
+                            },
+                            label = { Text(w.name) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SteelSlate, selectedLabelColor = Color.White),
+                            modifier = Modifier.height(48.dp),
+                        )
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = ownerNote,
@@ -739,6 +869,11 @@ private fun ManageOrderSheet(
                         advance.toLongOrNull() ?: 0L,
                         days.toLongOrNull() ?: 0L,
                         ownerNote,
+                        materialCost.toLongOrNull() ?: 0L,
+                        laborCost.toLongOrNull() ?: 0L,
+                        deliveryDate.trim(),
+                        selectedWorkerId,
+                        selectedWorkerName,
                     )
                 },
                 enabled = !isSubmitting,
@@ -822,6 +957,7 @@ private fun ManageOrderSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun WalkInOrderSheet(
+    workers: List<WorkerProfile>,
     language: AppLanguage,
     strings: AppStrings,
     isSubmitting: Boolean,
@@ -829,7 +965,7 @@ private fun WalkInOrderSheet(
     onCreate: (
         String, String, String, WeldingCategory, String,
         Long, Long, Long, Long, Long, String, String, String,
-        Long, Long, Long, OrderStatus,
+        Long, Long, Long, OrderStatus, Long, Long, String, String, String,
     ) -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -844,6 +980,9 @@ private fun WalkInOrderSheet(
     var quote by remember { mutableStateOf("") }
     var advance by remember { mutableStateOf("") }
     var days by remember { mutableStateOf("7") }
+    var deliveryDate by remember { mutableStateOf("") }
+    var selectedWorkerId by remember { mutableStateOf("") }
+    var selectedWorkerName by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var err by remember { mutableStateOf<String?>(null) }
 
@@ -981,6 +1120,7 @@ private fun WalkInOrderSheet(
                             (qty.toLongOrNull() ?: 1L).coerceAtLeast(1L),
                             MATERIAL_OPTIONS.first(), GAUGE_OPTIONS[1],
                             notes, q, advance.toLongOrNull() ?: 0L, days.toLongOrNull() ?: 0L, st,
+                            0L, 0L, deliveryDate.trim(), selectedWorkerId, selectedWorkerName,
                         )
                     }
                 },

@@ -1,5 +1,9 @@
 package com.example.ui.owner
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +31,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -35,6 +41,7 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -43,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -53,6 +61,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,9 +81,13 @@ import com.example.data.DesignStatus
 import com.example.data.GAUGE_OPTIONS
 import com.example.data.IMAGE_KEY_OPTIONS
 import com.example.data.MATERIAL_OPTIONS
+import com.example.data.MaterialGroup
+import com.example.data.PhotoCompressor
+import com.example.data.RateUnit
 import com.example.data.ShopInfo
 import com.example.data.WeldingCategory
 import com.example.ui.AppStrings
+import com.example.ui.DesignPhoto
 import com.example.ui.ShopIntents
 import com.example.ui.WeldingImage
 import com.example.ui.drawableForImageKey
@@ -83,6 +96,7 @@ import com.example.ui.theme.ForgeAmber
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.SteelSlate
 import com.example.ui.theme.WhatsAppGreen
+import kotlinx.coroutines.launch
 
 @Composable
 fun OwnerDesignsScreen(
@@ -100,7 +114,10 @@ fun OwnerDesignsScreen(
         material: String,
         gauge: String,
         ratePerSqFt: Long,
+        rateUnit: RateUnit,
+        materialGroup: MaterialGroup,
         imageKey: String,
+        photoBase64: String,
         status: DesignStatus,
         onDone: () -> Unit,
     ) -> Unit,
@@ -108,9 +125,14 @@ fun OwnerDesignsScreen(
     onDeleteDesign: (String) -> Unit,
 ) {
     val strings = remember(language) { AppStrings(language) }
+    var groupFilter by remember { mutableStateOf<MaterialGroup?>(null) }
     var editingDesign by remember { mutableStateOf<DesignItem?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
     var designToDelete by remember { mutableStateOf<DesignItem?>(null) }
+
+    val filtered = remember(designs, groupFilter) {
+        if (groupFilter == null) designs else designs.filter { it.materialGroupEnum == groupFilter }
+    }
 
     Box(
         modifier = Modifier
@@ -119,7 +141,7 @@ fun OwnerDesignsScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 88.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "catalog_header") {
@@ -127,6 +149,7 @@ fun OwnerDesignsScreen(
                     Text(
                         text = "${strings.navCatalog} (${designs.size})",
                         style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
                     )
                     Text(
                         text = strings.shareCatalogNote,
@@ -171,7 +194,28 @@ fun OwnerDesignsScreen(
                 }
             }
 
-            items(designs, key = { it.id }) { design ->
+            item(key = "design_group_filter") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = groupFilter == null,
+                        onClick = { groupFilter = null },
+                        label = { Text(strings.allCategories) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ForgeAmber, selectedLabelColor = Color.White),
+                        modifier = Modifier.height(48.dp),
+                    )
+                    MaterialGroup.entries.forEach { g ->
+                        FilterChip(
+                            selected = groupFilter == g,
+                            onClick = { groupFilter = g },
+                            label = { Text(g.label(language)) },
+                            colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ForgeAmber, selectedLabelColor = Color.White),
+                            modifier = Modifier.height(48.dp),
+                        )
+                    }
+                }
+            }
+
+            items(filtered, key = { it.id }) { design ->
                 OwnerDesignCard(
                     design = design,
                     language = language,
@@ -208,7 +252,7 @@ fun OwnerDesignsScreen(
                 showCreateSheet = false
                 editingDesign = null
             },
-            onSave = { title, titleHi, cat, desc, mat, gauge, rate, imgKey, status ->
+            onSave = { title, titleHi, cat, desc, mat, gauge, rate, rateUnit, group, imgKey, photoB64, status ->
                 onSaveDesign(
                     editingDesign?.id,
                     title,
@@ -218,7 +262,10 @@ fun OwnerDesignsScreen(
                     mat,
                     gauge,
                     rate,
+                    rateUnit,
+                    group,
                     imgKey,
+                    photoB64,
                     status,
                 ) {
                     showCreateSheet = false
@@ -240,9 +287,7 @@ fun OwnerDesignsScreen(
                         designToDelete = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text(strings.delete)
-                }
+                ) { Text(strings.delete) }
             },
             dismissButton = {
                 TextButton(onClick = { designToDelete = null }) { Text(strings.cancel) }
@@ -274,11 +319,12 @@ private fun OwnerDesignCard(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            WeldingImage(
-                drawableRes = drawableForImageKey(design.imageKey),
+            DesignPhoto(
+                photoBase64 = design.photoBase64,
+                imageKey = design.imageKey,
                 contentDescription = design.displayTitle(language),
                 modifier = Modifier
-                    .size(78.dp)
+                    .size(84.dp)
                     .clip(RoundedCornerShape(14.dp)),
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -291,15 +337,18 @@ private fun OwnerDesignCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "${design.categoryEnum.label(language)} • ${formatInr(design.ratePerSqFt)}/sq.ft.",
+                    text = "${design.categoryEnum.label(language)} • ${formatInr(design.ratePerSqFt)}/${design.rateUnitEnum.shortLabel}",
                     fontFamily = JetBrainsMonoFontFamily,
                     style = MaterialTheme.typography.bodySmall,
                     color = ForgeAmber,
                 )
                 Text(
-                    text = design.statusEnum.label(language),
+                    text = "${design.materialGroupEnum.label(language)} • ${design.statusEnum.label(language)}" +
+                        if (design.photoBase64.isNotBlank()) " • 📷" else "",
                     style = MaterialTheme.typography.labelSmall,
                     color = if (isPublished) WhatsAppGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -326,7 +375,7 @@ private fun OwnerDesignCard(
                             val msg = "*${ShopInfo.SHOP_NAME_HI}*\n" +
                                 "डिज़ाइन: ${design.titleHi} (${design.title})\n" +
                                 "मटेरियल: ${design.material} | ${design.gauge}\n" +
-                                "अनुमानित दर: ${formatInr(design.ratePerSqFt)} / sq.ft.\n" +
+                                "अनुमानित दर: ${formatInr(design.ratePerSqFt)} / ${design.rateUnitEnum.shortLabel}\n" +
                                 "संपर्क: ${ShopInfo.OWNER_NAME_HI} - ${ShopInfo.OWNER_PHONE}"
                             ShopIntents.openWhatsApp(context, "", msg)
                         }
@@ -362,19 +411,45 @@ private fun DesignEditorSheet(
     strings: AppStrings,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onSave: (String, String, WeldingCategory, String, String, String, Long, String, DesignStatus) -> Unit,
+    onSave: (String, String, WeldingCategory, String, String, String, Long, RateUnit, MaterialGroup, String, String, DesignStatus) -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
     var titleEn by remember { mutableStateOf(existing?.title ?: "") }
     var titleHi by remember { mutableStateOf(existing?.titleHi ?: "") }
     var category by remember { mutableStateOf(existing?.categoryEnum ?: WeldingCategory.SHUTTER) }
+    var materialGroup by remember { mutableStateOf(existing?.materialGroupEnum ?: category.materialGroup) }
+    var rateUnit by remember { mutableStateOf(existing?.rateUnitEnum ?: category.defaultUnit) }
     var description by remember { mutableStateOf(existing?.description ?: "") }
     var material by remember { mutableStateOf(existing?.material ?: MATERIAL_OPTIONS.first()) }
     var gauge by remember { mutableStateOf(existing?.gauge ?: GAUGE_OPTIONS[1]) }
     var rate by remember { mutableStateOf(existing?.ratePerSqFt?.toString() ?: category.typicalRate.toString()) }
     var imageKey by remember { mutableStateOf(existing?.imageKey ?: category.defaultImageKey) }
+    var photoBase64 by remember { mutableStateOf(existing?.photoBase64 ?: "") }
+    var compressingPhoto by remember { mutableStateOf(false) }
     var published by remember { mutableStateOf((existing?.statusEnum ?: DesignStatus.PUBLISHED) == DesignStatus.PUBLISHED) }
     var err by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            compressingPhoto = true
+            scope.launch {
+                val res = PhotoCompressor.compressToDataUrl(context, uri)
+                compressingPhoto = false
+                res.onSuccess { dataUrl ->
+                    photoBase64 = dataUrl
+                }.onFailure {
+                    Toast.makeText(
+                        context,
+                        if (language == AppLanguage.HI) "फोटो लोड नहीं हो सकी" else "Failed to load photo",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -394,10 +469,66 @@ private fun DesignEditorSheet(
                 style = MaterialTheme.typography.headlineSmall,
             )
 
+            // Real Gallery Photo Upload Card
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        DesignPhoto(
+                            photoBase64 = photoBase64,
+                            imageKey = imageKey,
+                            contentDescription = "Design preview",
+                            modifier = Modifier
+                                .size(76.dp)
+                                .clip(RoundedCornerShape(12.dp)),
+                        )
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                },
+                                enabled = !compressingPhoto,
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("pick_design_photo_button"),
+                            ) {
+                                if (compressingPhoto) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(strings.pickPhoto, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            if (photoBase64.isNotBlank()) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = strings.photoSelectedHint,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = WhatsAppGreen,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 2,
+                                    )
+                                    IconButton(onClick = { photoBase64 = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = strings.removePhoto, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             OutlinedTextField(
                 value = titleHi,
                 onValueChange = { titleHi = it.take(120) },
-                label = { Text(if (language == AppLanguage.HI) "डिज़ाइन का नाम (हिंदी) *" else "Design Name (Hindi) *") },
+                label = { Text(if (language == AppLanguage.HI) "डिज़ाइन का नाम (हिंदी) *" else "Design Name (Hindi)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -409,26 +540,65 @@ private fun DesignEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                MaterialGroup.entries.forEach { g ->
+                    FilterChip(
+                        selected = materialGroup == g,
+                        onClick = { materialGroup = g },
+                        label = { Text(g.label(language)) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ForgeAmber, selectedLabelColor = Color.White),
+                        modifier = Modifier.height(48.dp),
+                    )
+                }
+            }
+
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(WeldingCategory.entries) { cat ->
                     FilterChip(
                         selected = category == cat,
                         onClick = {
                             category = cat
-                            if (existing == null) imageKey = cat.defaultImageKey
+                            if (existing == null) {
+                                imageKey = cat.defaultImageKey
+                                materialGroup = cat.materialGroup
+                                rateUnit = cat.defaultUnit
+                                rate = cat.typicalRate.toString()
+                            }
                         },
                         label = { Text(cat.label(language)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ForgeAmber,
-                            selectedLabelColor = Color.White,
-                        ),
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = ForgeAmber, selectedLabelColor = Color.White),
+                        modifier = Modifier.height(48.dp),
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = rate,
+                    onValueChange = { rate = it.filter(Char::isDigit).take(6) },
+                    label = { Text(strings.approxRate) },
+                    prefix = { Text("₹") },
+                    suffix = { Text("/${rateUnit.shortLabel}") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(RateUnit.entries) { u ->
+                    FilterChip(
+                        selected = rateUnit == u,
+                        onClick = { rateUnit = u },
+                        label = { Text(u.label(language)) },
+                        colors = FilterChipDefaults.filterChipColors(selectedContainerColor = SteelSlate, selectedLabelColor = Color.White),
                         modifier = Modifier.height(48.dp),
                     )
                 }
             }
 
             Text(
-                text = if (language == AppLanguage.HI) "फोटो चुनें" else "Choose Showcase Photo",
+                text = if (language == AppLanguage.HI) "डिफ़ॉल्ट कवर फोटो (अगर गैलरी फोटो न हो)" else "Fallback Sample Photo",
                 style = MaterialTheme.typography.titleSmall,
             )
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -437,7 +607,7 @@ private fun DesignEditorSheet(
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
-                            .width(96.dp)
+                            .width(88.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .border(
                                 width = if (selected) 2.5.dp else 1.dp,
@@ -455,45 +625,19 @@ private fun DesignEditorSheet(
                                 .aspectRatio(4f / 3f)
                                 .clip(RoundedCornerShape(8.dp)),
                         )
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(vertical = 2.dp),
-                        )
+                        Text(label, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
-            OutlinedTextField(
-                value = rate,
-                onValueChange = { rate = it.filter(Char::isDigit).take(6) },
-                label = { Text("${strings.approxRate} (₹/${strings.perSqFt})") },
-                prefix = { Text("₹") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(MATERIAL_OPTIONS) { m ->
-                    FilterChip(
-                        selected = material == m,
-                        onClick = { material = m },
-                        label = { Text(m) },
-                        modifier = Modifier.height(48.dp),
-                    )
+                    FilterChip(selected = material == m, onClick = { material = m }, label = { Text(m) }, modifier = Modifier.height(48.dp))
                 }
             }
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(GAUGE_OPTIONS) { g ->
-                    FilterChip(
-                        selected = gauge == g,
-                        onClick = { gauge = g },
-                        label = { Text(g) },
-                        modifier = Modifier.height(48.dp),
-                    )
+                    FilterChip(selected = gauge == g, onClick = { gauge = g }, label = { Text(g) }, modifier = Modifier.height(48.dp))
                 }
             }
 
@@ -518,9 +662,7 @@ private fun DesignEditorSheet(
                 Switch(checked = published, onCheckedChange = { published = it })
             }
 
-            if (err != null) {
-                Text(err ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            }
+            if (err != null) Text(err ?: "", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
             Button(
                 onClick = {
@@ -531,28 +673,20 @@ private fun DesignEditorSheet(
                     } else {
                         err = null
                         onSave(
-                            en,
-                            hi,
-                            category,
-                            description.trim(),
-                            material,
-                            gauge,
-                            rate.toLongOrNull() ?: 0L,
-                            imageKey,
+                            en, hi, category, description.trim(), material, gauge,
+                            rate.toLongOrNull() ?: 0L, rateUnit, materialGroup, imageKey, photoBase64,
                             if (published) DesignStatus.PUBLISHED else DesignStatus.HIDDEN,
                         )
                     }
                 },
-                enabled = !isSubmitting,
+                enabled = !isSubmitting && !compressingPhoto,
                 colors = ButtonDefaults.buttonColors(containerColor = ForgeAmber),
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
                     .testTag("save_design_button"),
-            ) {
-                Text(strings.saveChanges, style = MaterialTheme.typography.titleMedium)
-            }
+            ) { Text(strings.saveChanges, style = MaterialTheme.typography.titleMedium) }
         }
     }
 }
