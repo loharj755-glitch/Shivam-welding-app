@@ -59,12 +59,8 @@ jobs:
               yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null 2>&1 || true
               set -o pipefail
               if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"; then
-                {
-                  echo "### Android SDK 37 Install Failed"
-                  echo '```'
-                  "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>&1 | grep -E "platforms;android-3|build-tools;3" | head -n 40 || true
-                  echo '```'
-                } >> "$GITHUB_STEP_SUMMARY"
+                echo "========== SDK 37 INSTALL FAILED =========="
+                "$SDKMANAGER" --sdk_root="$SDK_ROOT" --list 2>&1 | grep -E "platforms;android-3|build-tools;3" | head -n 40 || true
                 exit 1
               fi
             fi
@@ -74,6 +70,21 @@ jobs:
       - name: Prepare signing keystore & config check
         shell: bash
         run: |
+          echo "=== Repository file check ==="
+          for f in \
+            app/google-services.json \
+            app/src/main/res/values/firebase_applet_config.xml \
+            gradle/wrapper/gradle-wrapper.jar \
+            debug.keystore.base64; do
+            if [ -f "$f" ]; then
+              echo "  [OK] $f ($(wc -c < "$f") bytes)"
+            else
+              echo "  [MISSING] $f"
+            fi
+          done
+          echo "  Drawables: $(ls app/src/main/res/drawable 2>/dev/null | wc -l) files"
+          echo "  Fonts: $(ls app/src/main/res/font 2>/dev/null | wc -l) files"
+
           if [ -f debug.keystore ] && [ -s debug.keystore ]; then
             echo "Using existing debug.keystore"
           elif [ -f debug.keystore.base64 ] && [ -s debug.keystore.base64 ]; then
@@ -89,10 +100,6 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          if [ ! -f app/google-services.json ]; then
-            echo "::warning::app/google-services.json not found in repository; Firebase Sign-In may not work in this APK."
-            echo "> **Warning:** \`app/google-services.json\` was missing in the repository." >> "$GITHUB_STEP_SUMMARY"
-          fi
           {
             echo "### Signing Fingerprints"
             echo '```'
@@ -103,43 +110,54 @@ jobs:
       - name: Build Debug APK
         shell: bash
         run: |
-          set +e
+          TOTAL_MB=$(free -m | awk '/^Mem:/{print $2}')
+          if [ "${TOTAL_MB:-7000}" -ge 12000 ]; then
+            HEAP="4096m"
+          else
+            HEAP="3072m"
+          fi
+          echo "Runner RAM: ${TOTAL_MB} MB -> Gradle heap: ${HEAP}"
+
           GRADLE_ARGS=(
             :app:assembleDebug
             --no-daemon
             --no-configuration-cache
             --no-parallel
-            "-Dorg.gradle.jvmargs=-Xmx2560m -Dfile.encoding=UTF-8"
+            "-Dorg.gradle.jvmargs=-Xmx${HEAP} -Dfile.encoding=UTF-8"
             "-Dorg.gradle.workers.max=2"
             --stacktrace
+            --console=plain
           )
 
+          set +e
           if [ -f ./gradlew ] && [ -f ./gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x ./gradlew
             echo "Running ./gradlew wrapper..."
-            ./gradlew "${GRADLE_ARGS[@]}" 2>&1 | tee /tmp/gradle-build.log
-            STATUS=${PIPESTATUS[0]}
+            ./gradlew "${GRADLE_ARGS[@]}" > /tmp/gradle-build.log 2>&1
+            STATUS=$?
           else
             echo "Wrapper jar missing; downloading Gradle 9.3.1..."
             curl -fsSL -o /tmp/gradle-9.3.1-bin.zip "https://services.gradle.org/distributions/gradle-9.3.1-bin.zip"
             unzip -q -o /tmp/gradle-9.3.1-bin.zip -d /tmp/
-            /tmp/gradle-9.3.1/bin/gradle "${GRADLE_ARGS[@]}" 2>&1 | tee /tmp/gradle-build.log
-            STATUS=${PIPESTATUS[0]}
+            /tmp/gradle-9.3.1/bin/gradle "${GRADLE_ARGS[@]}" > /tmp/gradle-build.log 2>&1
+            STATUS=$?
           fi
           set -e
 
           if [ "$STATUS" -ne 0 ]; then
+            echo "========== FULL ERROR SUMMARY =========="
+            grep -E -A 6 "FAILURE:|What went wrong:|Could not|Execution failed|ERROR:|e: |OutOfMemory|Caused by:" /tmp/gradle-build.log | head -n 55 || true
+            echo "========== END ERROR SUMMARY =========="
             {
               echo "### Build Failed (Exit $STATUS)"
               echo '```'
-              grep -E -A 4 "FAILURE:|What went wrong:|Could not|Execution failed|ERROR:|e: |OutOfMemory" /tmp/gradle-build.log | head -n 60 || true
-              echo "--- Last 40 lines ---"
-              tail -n 40 /tmp/gradle-build.log || true
+              grep -E -A 6 "FAILURE:|What went wrong:|Could not|Execution failed|ERROR:|e: |OutOfMemory|Caused by:" /tmp/gradle-build.log | head -n 55 || true
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             exit "$STATUS"
           fi
 
+          tail -n 15 /tmp/gradle-build.log
           if [ ! -f app/build/outputs/apk/debug/app-debug.apk ]; then
             echo "::error::APK output not found at app/build/outputs/apk/debug/app-debug.apk"
             exit 1
