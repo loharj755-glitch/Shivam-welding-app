@@ -70,18 +70,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.R
 import com.example.data.AppLanguage
+import com.example.data.DesignItem
 import com.example.data.OrderStatus
 import com.example.data.PhotoCompressor
 import com.example.data.ShopInfo
-import com.example.data.ShopRateItem
-import com.example.data.StockItem
 import com.example.data.WeldingOrder
-import com.example.data.WorkerProfile
 import com.example.ui.theme.ForgeAmber
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.StatusCancelledBg
@@ -118,7 +117,7 @@ fun formatInr(amount: Long): String {
 }
 
 object ShopIntents {
-    fun dialPhone(context: Context, phone: String) {
+    fun dialPhone(context: Context, phone: String = ShopInfo.OWNER_PHONE) {
         val clean = phone.filter { it.isDigit() || it == '+' }
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$clean"))
         try {
@@ -128,7 +127,7 @@ object ShopIntents {
         }
     }
 
-    fun openWhatsApp(context: Context, phone: String, message: String) {
+    fun openWhatsApp(context: Context, message: String, phone: String = ShopInfo.OWNER_PHONE_WA) {
         val digits = phone.filter { it.isDigit() }
         val waNumber = if (digits.length == 10) "91$digits" else digits
         val encoded = URLEncoder.encode(message, "UTF-8")
@@ -155,12 +154,35 @@ object ShopIntents {
         try {
             context.startActivity(Intent.createChooser(sendIntent, "Share via WhatsApp"))
         } catch (_: Exception) {
-            openWhatsApp(context, ShopInfo.OWNER_PHONE_WA, message)
+            openWhatsApp(context, message)
         }
     }
 
-    fun buildOrderWhatsAppMessage(order: WeldingOrder, lang: AppLanguage): String {
-        return if (lang == AppLanguage.HI) {
+    fun buildDesignWhatsAppMessage(design: DesignItem, lang: AppLanguage, sizeNote: String = ""): String =
+        if (lang == AppLanguage.HI) {
+            buildString {
+                appendLine("नमस्ते ${ShopInfo.OWNER_NAME_HI} (${ShopInfo.SHOP_NAME_HI}),")
+                appendLine("मुझे यह डिज़ाइन पसंद आया: *${design.displayTitle(lang)}*")
+                appendLine("कैटेगरी: ${design.categoryEnum.labelHi}")
+                appendLine("रेट: ${formatInr(design.ratePerSqFt)}/${design.rateUnitEnum.shortLabel}")
+                appendLine("मटेरियल: ${design.material} | ${design.gauge}")
+                if (sizeNote.isNotBlank()) appendLine("मेरा नाप: $sizeNote")
+                appendLine("कृपया पक्का रेट और समय बताएं।")
+            }
+        } else {
+            buildString {
+                appendLine("Hello ${ShopInfo.OWNER_NAME_EN} (${ShopInfo.SHOP_NAME_EN}),")
+                appendLine("I liked this design: *${design.displayTitle(lang)}*")
+                appendLine("Category: ${design.categoryEnum.labelEn}")
+                appendLine("Rate: ${formatInr(design.ratePerSqFt)}/${design.rateUnitEnum.shortLabel}")
+                appendLine("Material: ${design.material} | ${design.gauge}")
+                if (sizeNote.isNotBlank()) appendLine("Approx. Size: $sizeNote")
+                appendLine("Please share your final quote and timeline.")
+            }
+        }
+
+    fun buildOrderWhatsAppMessage(order: WeldingOrder, lang: AppLanguage): String =
+        if (lang == AppLanguage.HI) {
             buildString {
                 appendLine("*${ShopInfo.SHOP_NAME_HI} - ऑर्डर विवरण*")
                 appendLine("काम: ${order.designTitle} (${order.categoryEnum.labelHi})")
@@ -169,9 +191,8 @@ object ShopIntents {
                 if (order.quotedPrice > 0) appendLine("तय रेट: ${formatInr(order.quotedPrice)}")
                 if (order.advancePaid > 0) appendLine("एडवांस: ${formatInr(order.advancePaid)} | बाकी: ${formatInr(order.balanceDue)}")
                 if (order.deliveryDate.isNotBlank()) appendLine("डिलीवरी तारीख: ${order.deliveryDate}")
-                if (order.assignedWorkerName.isNotBlank()) appendLine("कारीगर: ${order.assignedWorkerName}")
                 appendLine("स्थिति: ${order.statusEnum.labelHi}")
-                if (order.ownerNote.isNotBlank()) appendLine("नोट: ${order.ownerNote}")
+                if (order.ownerNote.isNotBlank()) appendLine("दुकान का नोट: ${order.ownerNote}")
                 appendLine("नाम: ${order.customerName} (${order.customerPhone})")
                 if (order.address.isNotBlank()) appendLine("पता: ${order.address}")
                 if (order.customerNotes.isNotBlank()) appendLine("विवरण: ${order.customerNotes}")
@@ -185,7 +206,6 @@ object ShopIntents {
                 if (order.quotedPrice > 0) appendLine("Quote: ${formatInr(order.quotedPrice)}")
                 if (order.advancePaid > 0) appendLine("Advance: ${formatInr(order.advancePaid)} | Balance: ${formatInr(order.balanceDue)}")
                 if (order.deliveryDate.isNotBlank()) appendLine("Delivery: ${order.deliveryDate}")
-                if (order.assignedWorkerName.isNotBlank()) appendLine("Assigned: ${order.assignedWorkerName}")
                 appendLine("Status: ${order.statusEnum.labelEn}")
                 if (order.ownerNote.isNotBlank()) appendLine("Shop Note: ${order.ownerNote}")
                 appendLine("Customer: ${order.customerName} (${order.customerPhone})")
@@ -193,62 +213,6 @@ object ShopIntents {
                 if (order.customerNotes.isNotBlank()) appendLine("Notes: ${order.customerNotes}")
             }
         }
-    }
-
-    fun buildRateCardWhatsAppMessage(rates: List<ShopRateItem>, lang: AppLanguage): String = buildString {
-        appendLine("*${if (lang == AppLanguage.HI) ShopInfo.SHOP_NAME_HI else ShopInfo.SHOP_NAME_EN} - लाइव रेट लिस्ट*")
-        appendLine("${if (lang == AppLanguage.HI) "ओनर" else "Owner"}: ${ShopInfo.OWNER_NAME_HI} (${ShopInfo.OWNER_PHONE})")
-        appendLine("----------------------")
-        rates.forEach { r ->
-            appendLine("• ${r.displayName(lang)}: ${formatInr(r.rate)}/${r.unitEnum.shortLabel}${if (r.spec.isNotBlank()) " (${r.spec})" else ""}")
-        }
-        appendLine("----------------------")
-        appendLine(if (lang == AppLanguage.HI) "* अंतिम रेट नाप और गेज के अनुसार तय होगा।" else "* Final quote depends on exact site size & gauge.")
-    }
-
-    fun buildMandiListWhatsAppMessage(lowItems: List<StockItem>, lang: AppLanguage): String = buildString {
-        appendLine("*${ShopInfo.SHOP_NAME_HI} - मंडी ऑर्डर लिस्ट*")
-        lowItems.forEachIndexed { idx, s ->
-            val need = (s.minQuantity * 2 - s.quantity).coerceAtLeast(1L)
-            appendLine("${idx + 1}. ${s.displayName(lang)} — अभी: ${s.quantity} ${s.unitEnum.label(lang)} (लगभग $need मंगाना)")
-        }
-        appendLine("संपर्क: ${ShopInfo.OWNER_PHONE}")
-    }
-
-    fun buildLedgerReminderMessage(
-        partyName: String,
-        balance: Long,
-        isReceivable: Boolean,
-        lang: AppLanguage,
-    ): String = if (isReceivable) {
-        if (lang == AppLanguage.HI) {
-            "नमस्ते $partyName जी,\n${ShopInfo.SHOP_NAME_HI} के खाते अनुसार आपका *${formatInr(balance)}* बाकी है। कृपया सुविधा अनुसार भुगतान कर दें।\nधन्यवाद — ${ShopInfo.OWNER_NAME_HI} (${ShopInfo.OWNER_PHONE})"
-        } else {
-            "Hello $partyName,\nAs per ${ShopInfo.SHOP_NAME_EN} ledger, your pending balance is *${formatInr(balance)}*. Please clear it at your convenience.\nThanks — ${ShopInfo.OWNER_NAME_EN} (${ShopInfo.OWNER_PHONE})"
-        }
-    } else {
-        "नमस्ते $partyName जी, ${ShopInfo.SHOP_NAME_HI} खाता अपडेट: देय राशि *${formatInr(balance)}* (${ShopInfo.OWNER_PHONE})"
-    }
-
-    fun buildWorkerSalarySlip(
-        worker: WorkerProfile,
-        monthLabel: String,
-        presentDays: Int,
-        halfDays: Int,
-        earned: Long,
-        advances: Long,
-        paid: Long,
-        balance: Long,
-    ): String = buildString {
-        appendLine("*${ShopInfo.SHOP_NAME_HI} - कारीगर हिसाब ($monthLabel)*")
-        appendLine("नाम: ${worker.name} (${worker.roleEnum.labelHi})")
-        appendLine("दिहाड़ी: ${formatInr(worker.dailyWage)}/दिन")
-        appendLine("हाज़िरी: $presentDays पूरे दिन, $halfDays आधे दिन")
-        appendLine("कुल कमाई: ${formatInr(earned)}")
-        appendLine("खर्ची/एडवांस: ${formatInr(advances)}")
-        appendLine("सैलरी दी: ${formatInr(paid)}")
-        appendLine("*बाकी हिसाब: ${formatInr(balance)}*")
-    }
 }
 
 @Composable
@@ -343,7 +307,7 @@ fun OrderProgressStepper(status: OrderStatus, lang: AppLanguage, modifier: Modif
     val currentStep = status.stepIndex
     Row(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalAlignment = Alignment.Top,
     ) {
         steps.forEachIndexed { idx, step ->
             val reached = idx <= currentStep
@@ -369,7 +333,7 @@ fun OrderProgressStepper(status: OrderStatus, lang: AppLanguage, modifier: Modif
                     )
                     Box(
                         modifier = Modifier
-                            .size(16.dp)
+                            .size(18.dp)
                             .clip(CircleShape)
                             .background(if (reached) ForgeAmber else MaterialTheme.colorScheme.surfaceVariant)
                             .border(
@@ -384,7 +348,14 @@ fun OrderProgressStepper(status: OrderStatus, lang: AppLanguage, modifier: Modif
                                 imageVector = Icons.Default.CheckCircle,
                                 contentDescription = null,
                                 tint = Color.White,
-                                modifier = Modifier.size(12.dp),
+                                modifier = Modifier.size(13.dp),
+                            )
+                        } else if (idx == currentStep) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
                             )
                         }
                     }
@@ -401,13 +372,14 @@ fun OrderProgressStepper(status: OrderStatus, lang: AppLanguage, modifier: Modif
                             )
                     )
                 }
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = step.label(lang),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
                     fontWeight = if (idx == currentStep) FontWeight.Bold else FontWeight.Normal,
                     color = if (reached) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
+                    textAlign = TextAlign.Center,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -467,7 +439,7 @@ fun OwnerQuickContactCard(strings: AppStrings, modifier: Modifier = Modifier) {
                     modifier = Modifier
                         .size(48.dp)
                         .clip(CircleShape)
-                        .clickable { ShopIntents.dialPhone(context, ShopInfo.OWNER_PHONE) }
+                        .clickable { ShopIntents.dialPhone(context) }
                         .testTag("call_owner_button"),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -488,7 +460,6 @@ fun OwnerQuickContactCard(strings: AppStrings, modifier: Modifier = Modifier) {
                         .clickable {
                             ShopIntents.openWhatsApp(
                                 context,
-                                ShopInfo.OWNER_PHONE_WA,
                                 "नमस्ते ${ShopInfo.OWNER_NAME_HI}, मुझे शिवम वेल्डिंग वर्क्स से काम के बारे में जानकारी चाहिए।",
                             )
                         }
@@ -546,7 +517,7 @@ fun AuthScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(4f / 3.1f),
+                    .aspectRatio(4f / 3.0f),
             ) {
                 WeldingImage(
                     drawableRes = R.drawable.img_hero_workshop,
@@ -627,7 +598,7 @@ fun AuthScreen(
                     shape = RoundedCornerShape(50),
                 ) {
                     Text(
-                        text = strings.ownerAppTitle,
+                        text = strings.customerBadge,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = Color.White,
@@ -751,7 +722,7 @@ fun AuthScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     OutlinedButton(
-                        onClick = { ShopIntents.dialPhone(context, ShopInfo.OWNER_PHONE) },
+                        onClick = { ShopIntents.dialPhone(context) },
                         border = BorderStroke(1.dp, Color(0x55FFFFFF)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
                         shape = RoundedCornerShape(14.dp),
@@ -768,7 +739,6 @@ fun AuthScreen(
                         onClick = {
                             ShopIntents.openWhatsApp(
                                 context,
-                                ShopInfo.OWNER_PHONE_WA,
                                 "नमस्ते ${ShopInfo.OWNER_NAME_HI}, मुझे शिवम वेल्डिंग वर्क्स से काम के बारे में पूछना है।",
                             )
                         },

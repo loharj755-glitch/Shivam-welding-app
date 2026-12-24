@@ -17,7 +17,6 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.data.AppLanguage
 import com.example.data.PreferencesRepository
-import com.example.data.ShopInfo
 import com.example.data.WeldingRepository
 import com.example.ui.AuthScreen
 import com.example.ui.MainAppScaffold
@@ -98,7 +97,6 @@ private fun ShivamWeldingApp() {
         )
     } else {
         val uid = user.uid
-        val isVerifiedOwner = user.email.equals(ShopInfo.OWNER_ADMIN_EMAIL, ignoreCase = true) && user.isEmailVerified
         key(uid) {
             val viewModel: WeldingViewModel = viewModel(
                 key = uid,
@@ -115,7 +113,6 @@ private fun ShivamWeldingApp() {
                             currentUserId = uid,
                             userEmail = user.email,
                             userDisplayName = user.displayName,
-                            isVerifiedOwnerEmail = isVerifiedOwner,
                         )
                     }
                 },

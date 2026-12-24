@@ -66,16 +66,17 @@ import com.example.R
 import com.example.data.AppLanguage
 import com.example.data.GAUGE_OPTIONS
 import com.example.data.MATERIAL_OPTIONS
+import com.example.data.RateUnit
 import com.example.data.ShopInfo
+import com.example.data.ShopRateItem
 import com.example.data.UserProfile
 import com.example.data.WeldingCategory
 import com.example.data.WeldingOrder
 import com.example.data.calculateAreaSqFt
 import com.example.ui.AppStrings
+import com.example.ui.DesignPhoto
 import com.example.ui.PreselectedOrderDesign
 import com.example.ui.ShopIntents
-import com.example.ui.WeldingImage
-import com.example.ui.drawableForImageKey
 import com.example.ui.formatInr
 import com.example.ui.theme.ForgeAmber
 import com.example.ui.theme.JetBrainsMonoFontFamily
@@ -88,6 +89,7 @@ fun NewOrderScreen(
     language: AppLanguage,
     userProfile: UserProfile?,
     defaultUserName: String?,
+    liveRates: List<ShopRateItem>,
     preselectedDesign: PreselectedOrderDesign?,
     editingOrder: WeldingOrder?,
     isSubmitting: Boolean,
@@ -108,6 +110,7 @@ fun NewOrderScreen(
         material: String,
         gauge: String,
         notes: String,
+        rateUnit: RateUnit,
         photoUri: Uri?,
     ) -> Unit,
 ) {
@@ -118,7 +121,15 @@ fun NewOrderScreen(
     var designId by remember { mutableStateOf(editingOrder?.designId ?: preselectedDesign?.designId ?: "") }
     var designTitle by remember { mutableStateOf(editingOrder?.designTitle ?: preselectedDesign?.title ?: "") }
     var imageKey by remember { mutableStateOf(editingOrder?.imageKey ?: preselectedDesign?.imageKey ?: category.defaultImageKey) }
-    var unitRate by remember { mutableStateOf(preselectedDesign?.ratePerSqFt ?: category.typicalRate) }
+    var photoBase64 by remember { mutableStateOf(preselectedDesign?.photoBase64 ?: "") }
+    var rateUnit by remember { mutableStateOf(editingOrder?.rateUnitEnum ?: preselectedDesign?.rateUnit ?: category.defaultUnit) }
+    var unitRate by remember {
+        mutableStateOf(
+            preselectedDesign?.ratePerUnit
+                ?: liveRates.firstOrNull { it.categoryEnum == category }?.rate
+                ?: category.typicalRate
+        )
+    }
 
     var widthFt by remember { mutableStateOf(editingOrder?.widthFt?.takeIf { it > 0 }?.toString() ?: "10") }
     var widthIn by remember { mutableStateOf(editingOrder?.widthIn?.takeIf { it > 0 }?.toString() ?: "0") }
@@ -143,7 +154,10 @@ fun NewOrderScreen(
                 designId = editingOrder.designId
                 designTitle = editingOrder.designTitle
                 imageKey = editingOrder.imageKey
-                unitRate = editingOrder.categoryEnum.typicalRate
+                photoBase64 = ""
+                rateUnit = editingOrder.rateUnitEnum
+                unitRate = liveRates.firstOrNull { it.categoryEnum == editingOrder.categoryEnum }?.rate
+                    ?: editingOrder.categoryEnum.typicalRate
                 widthFt = editingOrder.widthFt.toString()
                 widthIn = editingOrder.widthIn.toString()
                 heightFt = editingOrder.heightFt.toString()
@@ -155,15 +169,18 @@ fun NewOrderScreen(
                 customerPhone = editingOrder.customerPhone
                 address = editingOrder.address
                 notes = editingOrder.customerNotes
+                selectedPhotoUri = null
             }
             preselectedDesign != null -> {
                 category = preselectedDesign.category
                 designId = preselectedDesign.designId
                 designTitle = preselectedDesign.title
                 imageKey = preselectedDesign.imageKey
+                photoBase64 = preselectedDesign.photoBase64
+                rateUnit = preselectedDesign.rateUnit
                 material = preselectedDesign.material
                 gauge = preselectedDesign.gauge
-                unitRate = preselectedDesign.ratePerSqFt
+                unitRate = preselectedDesign.ratePerUnit
             }
         }
     }
@@ -176,7 +193,7 @@ fun NewOrderScreen(
         }
     }
 
-    // Zero-permission Android Photo Picker
+    // Zero-permission Android Photo Picker (no READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE needed)
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
@@ -191,7 +208,7 @@ fun NewOrderScreen(
     val hIn = (heightIn.toLongOrNull() ?: 0L).coerceIn(0L, 11L)
     val qty = (quantity.toLongOrNull() ?: 1L).coerceIn(1L, 500L)
     val areaSqFt = calculateAreaSqFt(wFt, wIn, hFt, hIn, qty)
-    val estCost = (areaSqFt * unitRate).roundToLong()
+    val estCost = if (rateUnit == RateUnit.SQFT) (areaSqFt * unitRate).roundToLong() else 0L
 
     LazyColumn(
         modifier = Modifier
@@ -213,13 +230,20 @@ fun NewOrderScreen(
                         color = MaterialTheme.colorScheme.onBackground,
                     )
                     Text(
-                        text = if (language == AppLanguage.HI) "सटीक नाप और विवरण भरकर भेजें" else "Enter exact size and metal specs for your quote",
+                        text = if (language == AppLanguage.HI) {
+                            "सटीक नाप और विवरण भेजें — मालिक तुरंत रेट बताएंगे"
+                        } else {
+                            "Send exact size and metal specs for a live quote"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 if (editingOrder != null) {
-                    IconButton(onClick = onCancelEdit) {
+                    IconButton(
+                        onClick = onCancelEdit,
+                        modifier = Modifier.testTag("cancel_edit_order_button"),
+                    ) {
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = stringResource(R.string.cd_close),
@@ -229,7 +253,7 @@ fun NewOrderScreen(
             }
         }
 
-        // Selected design preview banner
+        // Selected design preview banner (renders real Base64 photo if preselected from Owner catalog!)
         if (designTitle.isNotBlank()) {
             item(key = "selected_design_banner") {
                 Surface(
@@ -242,8 +266,9 @@ fun NewOrderScreen(
                         modifier = Modifier.padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WeldingImage(
-                            drawableRes = drawableForImageKey(imageKey),
+                        DesignPhoto(
+                            photoBase64 = photoBase64,
+                            imageKey = imageKey,
                             contentDescription = designTitle,
                             modifier = Modifier
                                 .size(64.dp)
@@ -261,7 +286,7 @@ fun NewOrderScreen(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                text = "${category.label(language)} • ~${formatInr(unitRate)}/sq.ft.",
+                                text = "${category.label(language)} • ~${formatInr(unitRate)}/${rateUnit.shortLabel}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -271,7 +296,7 @@ fun NewOrderScreen(
             }
         }
 
-        // Category picker
+        // Category picker (locked when editing an existing PENDING order to respect live Firestore rules)
         if (editingOrder == null) {
             item(key = "category_picker") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -286,8 +311,12 @@ fun NewOrderScreen(
                                 onClick = {
                                     category = cat
                                     imageKey = cat.defaultImageKey
-                                    unitRate = cat.typicalRate
-                                    if (designId.isBlank()) {
+                                    photoBase64 = ""
+                                    designId = ""
+                                    val matchingRate = liveRates.firstOrNull { it.categoryEnum == cat }
+                                    unitRate = matchingRate?.rate ?: cat.typicalRate
+                                    rateUnit = matchingRate?.unitEnum ?: cat.defaultUnit
+                                    if (designTitle.isBlank()) {
                                         designTitle = cat.label(language)
                                     }
                                 },
@@ -367,7 +396,7 @@ fun NewOrderScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier
-                                .weight(0.8f)
+                                .weight(0.9f)
                                 .testTag("input_width_in"),
                         )
                     }
@@ -393,7 +422,7 @@ fun NewOrderScreen(
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier
-                                .weight(0.8f)
+                                .weight(0.9f)
                                 .testTag("input_height_in"),
                         )
                     }
@@ -409,7 +438,6 @@ fun NewOrderScreen(
                             .testTag("input_quantity"),
                     )
 
-                    // Live calculation summary strip
                     Surface(
                         color = MaterialTheme.colorScheme.secondary,
                         shape = RoundedCornerShape(14.dp),
@@ -438,12 +466,12 @@ fun NewOrderScreen(
                             }
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(
-                                    text = strings.approxEstimate,
+                                    text = if (estCost > 0) strings.approxEstimate else strings.approxEstimate,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFFFD0AA),
                                 )
                                 Text(
-                                    text = formatInr(estCost),
+                                    text = if (estCost > 0) formatInr(estCost) else "${formatInr(unitRate)}/${rateUnit.shortLabel}",
                                     fontFamily = JetBrainsMonoFontFamily,
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold,
@@ -587,7 +615,7 @@ fun NewOrderScreen(
             }
         }
 
-        // Customer details & notes
+        // Customer details & notes (all editable while status == PENDING!)
         item(key = "customer_info") {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -605,7 +633,6 @@ fun NewOrderScreen(
                         onValueChange = { customerName = it.take(100) },
                         label = { Text(strings.customerName) },
                         singleLine = true,
-                        enabled = editingOrder == null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("input_customer_name"),
@@ -616,7 +643,6 @@ fun NewOrderScreen(
                         label = { Text(strings.customerPhone) },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                         singleLine = true,
-                        enabled = editingOrder == null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("input_customer_phone"),
@@ -636,7 +662,11 @@ fun NewOrderScreen(
                         label = { Text(strings.whatToBuild) },
                         placeholder = {
                             Text(
-                                if (language == AppLanguage.HI) "जैसे: लॉक रिंग डबल चाहिए, पेंट ब्लैक, नीचे बॉक्स..." else "e.g. Double lock ring, matte black paint, box cover..."
+                                if (language == AppLanguage.HI) {
+                                    "जैसे: डबल लॉक रिंग चाहिए, मैट ब्लैक पेंट, ऊपर बॉक्स..."
+                                } else {
+                                    "e.g. Double lock ring, matte black paint, box cover..."
+                                }
                             )
                         },
                         minLines = 3,
@@ -649,7 +679,6 @@ fun NewOrderScreen(
             }
         }
 
-        // Validation error
         if (validationError != null) {
             item(key = "validation_error") {
                 Surface(
@@ -667,7 +696,6 @@ fun NewOrderScreen(
             }
         }
 
-        // Submit & WhatsApp actions
         item(key = "actions") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(
@@ -676,7 +704,7 @@ fun NewOrderScreen(
                         val cleanName = customerName.trim()
                         val cleanPhone = customerPhone.filter(Char::isDigit)
                         when {
-                            cleanName.isBlank() || cleanPhone.length < 8 -> {
+                            cleanName.isBlank() || cleanPhone.length !in 8..20 -> {
                                 validationError = strings.requiredFieldError
                             }
                             areaSqFt <= 0.0 -> {
@@ -699,6 +727,7 @@ fun NewOrderScreen(
                                     material,
                                     gauge,
                                     notes.trim(),
+                                    rateUnit,
                                     selectedPhotoUri,
                                 )
                             }
@@ -747,7 +776,7 @@ fun NewOrderScreen(
                         if (uri != null) {
                             ShopIntents.sharePhotoWithText(context, uri, msg)
                         } else {
-                            ShopIntents.openWhatsApp(context, ShopInfo.OWNER_PHONE_WA, msg)
+                            ShopIntents.openWhatsApp(context, msg)
                         }
                     },
                     shape = RoundedCornerShape(14.dp),

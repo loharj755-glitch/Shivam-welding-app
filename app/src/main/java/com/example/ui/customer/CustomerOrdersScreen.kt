@@ -24,6 +24,8 @@ import androidx.compose.material.icons.automirrored.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Event
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,7 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -52,7 +53,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.AppLanguage
 import com.example.data.OrderStatus
-import com.example.data.ShopInfo
+import com.example.data.PagedResult
 import com.example.data.WeldingOrder
 import com.example.ui.AppStrings
 import com.example.ui.OrderProgressStepper
@@ -65,12 +66,15 @@ import com.example.ui.formatInr
 import com.example.ui.theme.ForgeAmber
 import com.example.ui.theme.JetBrainsMonoFontFamily
 import com.example.ui.theme.WhatsAppGreen
+import com.example.ui.theme.WorkshopEmerald
 
 @Composable
 fun CustomerOrdersScreen(
-    ordersState: UiState<List<WeldingOrder>>,
+    ordersState: UiState<PagedResult<WeldingOrder>>,
+    isLoadingMore: Boolean,
     photoUris: Map<String, Uri>,
     language: AppLanguage,
+    onLoadMore: () -> Unit,
     onCreateOrderClick: () -> Unit,
     onEditOrder: (WeldingOrder) -> Unit,
     onCancelOrder: (String) -> Unit,
@@ -108,7 +112,9 @@ fun CustomerOrdersScreen(
             }
         }
         is UiState.Success -> {
-            val orders = ordersState.data
+            val page = ordersState.data
+            val orders = page.items
+            val hasMoreOrders = page.hasMore
             if (orders.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -169,8 +175,9 @@ fun CustomerOrdersScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     item(key = "orders_title") {
+                        val countSuffix = if (hasMoreOrders) "+" else ""
                         Text(
-                            text = "${strings.navMyOrders} (${orders.size})",
+                            text = "${strings.navMyOrders} (${orders.size}$countSuffix)",
                             style = MaterialTheme.typography.headlineSmall,
                         )
                     }
@@ -183,6 +190,31 @@ fun CustomerOrdersScreen(
                             onEdit = { onEditOrder(order) },
                             onRequestCancel = { orderToCancel = order },
                         )
+                    }
+                    if (hasMoreOrders) {
+                        item(key = "load_more_orders") {
+                            OutlinedButton(
+                                onClick = onLoadMore,
+                                enabled = !isLoadingMore,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("load_more_orders_button"),
+                            ) {
+                                if (isLoadingMore) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        color = ForgeAmber,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(strings.loadingMore)
+                                } else {
+                                    Text(strings.loadMoreOrders)
+                                }
+                            }
+                        }
                     }
                     item { Spacer(modifier = Modifier.height(20.dp)) }
                 }
@@ -210,6 +242,7 @@ fun CustomerOrdersScreen(
                         orderToCancel = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier.testTag("confirm_cancel_order_button"),
                 ) {
                     Text(strings.cancelOrder)
                 }
@@ -287,7 +320,7 @@ private fun CustomerOrderCard(
 
             OrderProgressStepper(status = order.statusEnum, lang = language)
 
-            // Quote summary box
+            // Quote & Balance Summary Box
             Surface(
                 color = MaterialTheme.colorScheme.background,
                 shape = RoundedCornerShape(12.dp),
@@ -344,6 +377,64 @@ private fun CustomerOrderCard(
                 }
             }
 
+            // Delivery Date & Assigned Worker pills (read safely when updated by owner)
+            if (order.deliveryDate.isNotBlank() || order.assignedWorkerName.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (order.deliveryDate.isNotBlank()) {
+                        Surface(
+                            color = WorkshopEmerald.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Event,
+                                    contentDescription = null,
+                                    tint = WorkshopEmerald,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "${strings.deliveryDateLabel}: ${order.deliveryDate}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = WorkshopEmerald,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                    if (order.assignedWorkerName.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(10.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Person,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "${strings.assignedKarigarLabel}: ${order.assignedWorkerName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             if (order.ownerNote.isNotBlank()) {
                 Surface(
                     color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
@@ -367,7 +458,7 @@ private fun CustomerOrderCard(
 
             Text(
                 text = "${order.material} • ${order.gauge}" +
-                    (if (order.estimatedDays > 0) " • ~${order.estimatedDays} days" else ""),
+                    (if (order.estimatedDays > 0) " • ~${order.estimatedDays} ${if (language == AppLanguage.HI) "दिन" else "days"}" else ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -377,12 +468,13 @@ private fun CustomerOrderCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedButton(
-                    onClick = { ShopIntents.dialPhone(context, ShopInfo.OWNER_PHONE) },
+                    onClick = { ShopIntents.dialPhone(context) },
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(48.dp)
+                        .testTag("order_call_${order.id}"),
                 ) {
                     Icon(Icons.Default.Call, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
@@ -394,14 +486,15 @@ private fun CustomerOrderCard(
                         if (localPhotoUri != null) {
                             ShopIntents.sharePhotoWithText(context, localPhotoUri, msg)
                         } else {
-                            ShopIntents.openWhatsApp(context, ShopInfo.OWNER_PHONE_WA, msg)
+                            ShopIntents.openWhatsApp(context, msg)
                         }
                     },
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp),
+                        .height(48.dp)
+                        .testTag("order_wa_${order.id}"),
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.Chat,

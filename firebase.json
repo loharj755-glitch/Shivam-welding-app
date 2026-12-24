@@ -2,7 +2,8 @@
   "firestore": [
     {
       "database": "ai-studio-android-shivamwe-d4f19c07-8ca5-4d17-9934-1efa6e4b3c57",
-      "rules": "firestore.rules"
+      "rules": "firestore.rules",
+      "indexes": "firestore.indexes.json"
     }
   ],
   "emulators": {
