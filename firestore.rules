@@ -1,0 +1,192 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Default deny catch-all safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- GLOBAL HARDENED HELPERS ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'loharj755@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidCategory(cat) {
+      return cat is string && cat in ['SHUTTER', 'GATE', 'GRILL', 'RAILING', 'SHED', 'DOOR', 'CUSTOM'];
+    }
+
+    function isValidOrderStatus(st) {
+      return st is string && st in ['PENDING', 'QUOTED', 'IN_PROGRESS', 'READY', 'COMPLETED', 'CANCELLED'];
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 20)) &&
+             (!('address' in data) || (data.address is string && data.address.size() <= 300)) &&
+             data.preferredLanguage is string && data.preferredLanguage in ['HI', 'EN'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDesignItem(data) {
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+             data.titleHi is string && data.titleHi.size() >= 1 && data.titleHi.size() <= 120 &&
+             isValidCategory(data.category) &&
+             data.description is string && data.description.size() <= 800 &&
+             data.material is string && data.material.size() >= 1 && data.material.size() <= 80 &&
+             data.gauge is string && data.gauge.size() >= 1 && data.gauge.size() <= 60 &&
+             data.ratePerSqFt is number && data.ratePerSqFt >= 0 && data.ratePerSqFt <= 100000 &&
+             data.imageKey is string && data.imageKey.size() >= 1 && data.imageKey.size() <= 60 &&
+             data.status is string && data.status in ['PUBLISHED', 'HIDDEN'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWeldingOrder(data) {
+      return data.customerId is string && data.customerId.size() >= 1 && data.customerId.size() <= 128 &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+             data.customerPhone is string && data.customerPhone.size() >= 8 && data.customerPhone.size() <= 20 &&
+             data.address is string && data.address.size() <= 300 &&
+             isValidCategory(data.category) &&
+             (!('designId' in data) || (data.designId is string && data.designId.size() <= 128)) &&
+             data.designTitle is string && data.designTitle.size() >= 1 && data.designTitle.size() <= 140 &&
+             data.imageKey is string && data.imageKey.size() <= 60 &&
+             data.widthFt is number && data.widthFt >= 0 && data.widthFt <= 500 &&
+             data.widthIn is number && data.widthIn >= 0 && data.widthIn <= 11 &&
+             data.heightFt is number && data.heightFt >= 0 && data.heightFt <= 500 &&
+             data.heightIn is number && data.heightIn >= 0 && data.heightIn <= 11 &&
+             data.quantity is number && data.quantity >= 1 && data.quantity <= 500 &&
+             data.areaSqFt is number && data.areaSqFt >= 0 && data.areaSqFt <= 500000 &&
+             data.material is string && data.material.size() >= 1 && data.material.size() <= 80 &&
+             data.gauge is string && data.gauge.size() >= 1 && data.gauge.size() <= 60 &&
+             data.customerNotes is string && data.customerNotes.size() <= 1000 &&
+             data.ownerNote is string && data.ownerNote.size() <= 1000 &&
+             data.quotedPrice is number && data.quotedPrice >= 0 && data.quotedPrice <= 50000000 &&
+             data.advancePaid is number && data.advancePaid >= 0 && data.advancePaid <= 50000000 &&
+             data.estimatedDays is number && data.estimatedDays >= 0 && data.estimatedDays <= 365 &&
+             isValidOrderStatus(data.status) &&
+             data.hasReferencePhoto is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- /admins/{adminId} (Read-only own record) ---
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- /users/{userId} (PII isolated per user or admin) ---
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'phone', 'address', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phone', 'address', 'preferredLanguage', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // --- /designs/{designId} (Shop catalog: no PII, owner writes, customers list published) ---
+    match /designs/{designId} {
+      allow get: if isSignedIn() && isValidId(designId) && (existing().status == 'PUBLISHED' || isAdmin());
+      allow list: if isSignedIn() && (resource.data.status == 'PUBLISHED' || isAdmin());
+
+      allow create: if isAdmin() &&
+                       isValidId(designId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['ownerId', 'title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'imageKey', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'imageKey', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidDesignItem(incoming());
+
+      allow update: if isAdmin() &&
+                       isValidId(designId) &&
+                       isValidDesignItem(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'titleHi', 'category', 'description', 'material', 'gauge', 'ratePerSqFt', 'imageKey', 'status', 'updatedAt']);
+
+      allow delete: if isAdmin() && isValidId(designId);
+    }
+
+    // --- /orders/{orderId} (PII isolated to owning customer or shop owner) ---
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (existing().customerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.customerId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       isValidWeldingOrder(incoming()) &&
+                       incoming().keys().hasAll(['customerId', 'customerName', 'customerPhone', 'address', 'category', 'designTitle', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'ownerNote', 'quotedPrice', 'advancePaid', 'estimatedDays', 'status', 'hasReferencePhoto', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['customerId', 'customerName', 'customerPhone', 'address', 'category', 'designId', 'designTitle', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'ownerNote', 'quotedPrice', 'advancePaid', 'estimatedDays', 'status', 'hasReferencePhoto', 'createdAt', 'updatedAt']) &&
+                       (
+                         (incoming().customerId == request.auth.uid && incoming().status == 'PENDING' && incoming().quotedPrice == 0 && incoming().advancePaid == 0 && incoming().ownerNote == '') ||
+                         isAdmin()
+                       );
+
+      allow update: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       isValidWeldingOrder(incoming()) &&
+                       incoming().customerId == existing().customerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Tier 1: Shop Owner / Admin can manage status, quote, advance, measurements, notes
+                         (isAdmin() &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'quotedPrice', 'advancePaid', 'estimatedDays', 'ownerNote', 'designTitle', 'designId', 'imageKey', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'address', 'customerPhone', 'customerName', 'category', 'hasReferencePhoto', 'updatedAt'])) ||
+                         // Tier 2a: Customer can edit measurements/details ONLY while order is PENDING
+                         (existing().customerId == request.auth.uid &&
+                          existing().status == 'PENDING' &&
+                          incoming().status == 'PENDING' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['customerName', 'customerPhone', 'address', 'widthFt', 'widthIn', 'heightFt', 'heightIn', 'quantity', 'areaSqFt', 'material', 'gauge', 'customerNotes', 'hasReferencePhoto', 'updatedAt'])) ||
+                         // Tier 2b: Customer can cancel their own PENDING or QUOTED order
+                         (existing().customerId == request.auth.uid &&
+                          existing().status in ['PENDING', 'QUOTED'] &&
+                          incoming().status == 'CANCELLED' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() &&
+                       isValidId(orderId) &&
+                       (isAdmin() || (existing().customerId == request.auth.uid && existing().status == 'PENDING'));
+    }
+  }
+}

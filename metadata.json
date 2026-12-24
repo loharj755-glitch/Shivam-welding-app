@@ -1,0 +1,6 @@
+{
+  "name": "Shivam Welding",
+  "description": "Custom welding workshop app for Shivam Welding Works (Owner: Laxmi Lal ji Lohar, 9982311911). Customers browse gate, shutter, grill & railing designs and submit measurements; the owner manages pending orders, quotes, and design catalog.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

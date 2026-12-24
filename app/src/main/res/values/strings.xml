@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">Shivam Welding</string>
+    <string name="cd_app_logo">Shivam Welding Works emblem</string>
+    <string name="cd_workshop_hero">Shivam Welding Works workshop banner</string>
+    <string name="cd_design_photo">Welding design showcase photo</string>
+    <string name="cd_call_owner">Call Laxmi Lal ji Lohar</string>
+    <string name="cd_whatsapp_owner">Message on WhatsApp</string>
+    <string name="cd_toggle_language">Switch language between Hindi and English</string>
+    <string name="cd_add_order">Place new welding order</string>
+    <string name="cd_add_design">Add new welding design</string>
+    <string name="cd_pick_photo">Select reference photo</string>
+    <string name="cd_back">Navigate back</string>
+    <string name="cd_close">Close dialog</string>
+</resources>
